@@ -17,17 +17,43 @@ dependencies:
   http: ^1.2.0
   shared_preferences: ^2.4.0
   manyui:
-    path: ../../../ManyUI/manyui
+    git:
+      url: https://github.com/ManyMath/ManyUI.git
+      ref: 88ad8614877b8fd51f79b84376117b37882df11f
+      path: manyui
   manyui_hooks:
-    path: ../../../ManyUI/manyui_hooks
+    git:
+      url: https://github.com/ManyMath/ManyUI.git
+      ref: 88ad8614877b8fd51f79b84376117b37882df11f
+      path: manyui_hooks
   manyui_riverpod:
-    path: ../../../ManyUI/manyui_riverpod
+    git:
+      url: https://github.com/ManyMath/ManyUI.git
+      ref: 88ad8614877b8fd51f79b84376117b37882df11f
+      path: manyui_riverpod
 
-# manyui is unpublished and developed in lockstep from the sibling
-# ../../../ManyUI checkout, so pin every resolution of it to that path.
+# manyui is unpublished, so it comes from a pinned commit of its public git
+# mirror. manyui_hooks and manyui_riverpod declare a hosted `manyui: ^0.1.0-dev`,
+# so the override below points every resolution of manyui at the same commit.
+# Bump all four refs together.
+#
+# To develop against a local ManyUI checkout instead, create a gitignored
+# pubspec_overrides.yaml next to this file. It replaces the
+# dependency_overrides below entirely, so list all three packages:
+#
+#   dependency_overrides:
+#     manyui:
+#       path: ../../../ManyUI/manyui
+#     manyui_hooks:
+#       path: ../../../ManyUI/manyui_hooks
+#     manyui_riverpod:
+#       path: ../../../ManyUI/manyui_riverpod
 dependency_overrides:
   manyui:
-    path: ../../../ManyUI/manyui
+    git:
+      url: https://github.com/ManyMath/ManyUI.git
+      ref: 88ad8614877b8fd51f79b84376117b37882df11f
+      path: manyui
 
 dev_dependencies:
   flutter_lints: ^5.0.0

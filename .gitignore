@@ -57,3 +57,4 @@ tests/shadow/.shadow-config-abs.yaml
 .flutter-plugins-dependencies
 *.iml
 apps/ManyTier/build/
+apps/ManyTier/pubspec_overrides.yaml
