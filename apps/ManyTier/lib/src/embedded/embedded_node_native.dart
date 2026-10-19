@@ -628,6 +628,7 @@ void _checkStatus(int status, String operation) {
     8 => 'invalid ZeroTier address list',
     _bufferTooSmallStatus => 'output buffer is too small',
     10 => 'random identity generation failed',
+    11 => 'the embedded node panicked',
     _ => 'unknown status $status',
   };
   throw EmbeddedNodeException('$operation failed: $message');

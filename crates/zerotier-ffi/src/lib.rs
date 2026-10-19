@@ -3,6 +3,12 @@
 //! Builds as a `cdylib` for embedding the node in non-Rust hosts. This is
 //! the only crate in the workspace permitted to use `unsafe` (required for
 //! the C ABI surface).
+//!
+//! Unwinding panics become `Panicked`; aborting panics/allocation failures cannot
+//! be caught. After `Panicked`, free the handle: further operations reject it.
+//! Output values are valid only on `Ok` (except the documented size query).
+//! Previously borrowed action pointers are invalid after an action-producing
+//! call, including one returning `Panicked`.
 
 use core::ptr;
 use core::slice;
@@ -29,6 +35,8 @@ pub enum ManyTierFfiStatus {
     InvalidAddressList = 8,
     BufferTooSmall = 9,
     RandomFailed = 10,
+    /// The engine panicked. The handle is poisoned and must be freed.
+    Panicked = 11,
 }
 
 /// Pending action variant exposed across the C ABI.
@@ -57,21 +65,11 @@ pub enum ManyTierFfiActionKind {
 /// first four bytes for IPv4 and all sixteen octets for IPv6. `port` is host
 /// endian.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ManyTierFfiSocketAddress {
     pub family: u8,
     pub address: [u8; 16],
     pub port: u16,
-}
-
-impl Default for ManyTierFfiSocketAddress {
-    fn default() -> Self {
-        Self {
-            family: 0,
-            address: [0; 16],
-            port: 0,
-        }
-    }
 }
 
 /// Borrowed view of a pending node action.
@@ -122,11 +120,16 @@ impl Default for ManyTierFfiActionView {
 pub struct ManyTierNode {
     node: Node,
     actions: Vec<NodeAction>,
+    poisoned: bool,
 }
 
 /// Return a borrowed pointer to the embedded default planet bytes.
 ///
 /// The pointer has static lifetime and must not be freed by the caller.
+///
+/// # Safety
+///
+/// `out_data` and `out_len` must be null or valid for writes.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_default_planet(
     out_data: *mut *const u8,
@@ -147,6 +150,11 @@ pub unsafe extern "C" fn manytier_default_planet(
 /// If `out_capacity` is too small, `out_len` is set to the required byte
 /// length and [`ManyTierFfiStatus::BufferTooSmall`] is returned. Passing
 /// `out_data = NULL, out_capacity = 0` is therefore a valid size query.
+///
+/// # Safety
+///
+/// `out_len` must be null or valid for writes. `out_data` must be null or
+/// valid for `out_capacity` bytes of writes.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_generate_identity(
     out_data: *mut u8,
@@ -191,6 +199,12 @@ pub unsafe extern "C" fn manytier_generate_identity(
 /// The caller owns the returned handle and must release it with
 /// [`manytier_node_free`]. `identity_ptr` is UTF-8 and may omit a trailing NUL;
 /// `planet_ptr` points to raw world bytes.
+///
+/// # Safety
+///
+/// `identity_ptr` must be null or valid for `identity_len` bytes of reads,
+/// `planet_ptr` null or valid for `planet_len` bytes of reads, and `out_node`
+/// null or valid for writes.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_node_new(
     identity_ptr: *const u8,
@@ -200,46 +214,56 @@ pub unsafe extern "C" fn manytier_node_new(
     initial_packet_id: u64,
     out_node: *mut *mut ManyTierNode,
 ) -> ManyTierFfiStatus {
-    if out_node.is_null() {
-        return ManyTierFfiStatus::NullPointer;
-    }
+    guard(|| {
+        if out_node.is_null() {
+            return ManyTierFfiStatus::NullPointer;
+        }
 
-    let identity_bytes = match unsafe_slice(identity_ptr, identity_len) {
-        Some(bytes) => bytes,
-        None => return ManyTierFfiStatus::NullPointer,
-    };
-    let planet_bytes = match unsafe_slice(planet_ptr, planet_len) {
-        Some(bytes) => bytes,
-        None => return ManyTierFfiStatus::NullPointer,
-    };
+        unsafe { *out_node = ptr::null_mut() };
 
-    let identity_str = match str::from_utf8(identity_bytes) {
-        Ok(value) => value,
-        Err(_) => return ManyTierFfiStatus::InvalidUtf8,
-    };
-    let identity = match Identity::parse(identity_str) {
-        Ok(value) => value,
-        Err(_) => return ManyTierFfiStatus::InvalidIdentity,
-    };
-    if identity.secret.is_none() {
-        return ManyTierFfiStatus::MissingIdentitySecret;
-    }
+        let identity_bytes = match unsafe { unsafe_slice(identity_ptr, identity_len) } {
+            Some(bytes) => bytes,
+            None => return ManyTierFfiStatus::NullPointer,
+        };
+        let planet_bytes = match unsafe { unsafe_slice(planet_ptr, planet_len) } {
+            Some(bytes) => bytes,
+            None => return ManyTierFfiStatus::NullPointer,
+        };
 
-    let node = match Node::new(identity, planet_bytes, initial_packet_id) {
-        Ok(value) => value,
-        Err(_) => return ManyTierFfiStatus::InvalidPlanet,
-    };
-    let handle = Box::new(ManyTierNode {
-        node,
-        actions: Vec::new(),
-    });
-    unsafe {
-        *out_node = Box::into_raw(handle);
-    }
-    ManyTierFfiStatus::Ok
+        let identity_str = match str::from_utf8(identity_bytes) {
+            Ok(value) => value,
+            Err(_) => return ManyTierFfiStatus::InvalidUtf8,
+        };
+        let identity = match Identity::parse(identity_str) {
+            Ok(value) => value,
+            Err(_) => return ManyTierFfiStatus::InvalidIdentity,
+        };
+        if identity.secret.is_none() {
+            return ManyTierFfiStatus::MissingIdentitySecret;
+        }
+
+        let node = match Node::new(identity, planet_bytes, initial_packet_id) {
+            Ok(value) => value,
+            Err(_) => return ManyTierFfiStatus::InvalidPlanet,
+        };
+        let handle = Box::new(ManyTierNode {
+            node,
+            actions: Vec::new(),
+            poisoned: false,
+        });
+        unsafe {
+            *out_node = Box::into_raw(handle);
+        }
+        ManyTierFfiStatus::Ok
+    })
 }
 
 /// Free a node handle returned by [`manytier_node_new`].
+///
+/// # Safety
+///
+/// `node` must be null or a handle returned by [`manytier_node_new`] that
+/// has not been freed yet. The handle must not be used afterwards.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_node_free(node: *mut ManyTierNode) {
     if !node.is_null() {
@@ -250,6 +274,11 @@ pub unsafe extern "C" fn manytier_node_free(node: *mut ManyTierNode) {
 }
 
 /// Copy the node's 5-byte ZeroTier address into `out_address`.
+///
+/// # Safety
+///
+/// `node` must be null or a live handle from [`manytier_node_new`];
+/// `out_address` must be null or valid for 5 bytes of writes.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_node_address(
     node: *const ManyTierNode,
@@ -257,6 +286,9 @@ pub unsafe extern "C" fn manytier_node_address(
 ) -> ManyTierFfiStatus {
     if node.is_null() || out_address.is_null() {
         return ManyTierFfiStatus::NullPointer;
+    }
+    if unsafe { (*node).poisoned } {
+        return ManyTierFfiStatus::Panicked;
     }
     let address = unsafe { &(*node).node.identity.address };
     unsafe {
@@ -270,45 +302,68 @@ pub unsafe extern "C" fn manytier_node_address(
 /// This first FFI slice exposes only the action count. Later slices should add
 /// action marshalling so hosts can send packets, satisfy WHOIS requests, and
 /// deliver virtual-network frames.
+///
+/// # Safety
+///
+/// `node` must be null or a live handle from [`manytier_node_new`] that no
+/// other call is using concurrently; `out_action_count` must be null or
+/// valid for writes.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_node_bootstrap(
     node: *mut ManyTierNode,
     now_ms: u64,
     out_action_count: *mut usize,
 ) -> ManyTierFfiStatus {
-    if node.is_null() || out_action_count.is_null() {
-        return ManyTierFfiStatus::NullPointer;
-    }
-    let handle = unsafe { &mut *node };
-    handle.actions = handle.node.bootstrap(now_ms);
-    unsafe {
-        *out_action_count = handle.actions.len();
-    }
-    ManyTierFfiStatus::Ok
+    let call = |handle: &mut ManyTierNode| {
+        if node.is_null() || out_action_count.is_null() {
+            return ManyTierFfiStatus::NullPointer;
+        }
+        handle.actions = handle.node.bootstrap(now_ms);
+        unsafe {
+            *out_action_count = handle.actions.len();
+        }
+        ManyTierFfiStatus::Ok
+    };
+    unsafe { guard_node(node, call) }
 }
 
 /// Process timer-driven node maintenance and store the resulting actions.
+///
+/// # Safety
+///
+/// `node` must be null or a live handle from [`manytier_node_new`] that no
+/// other call is using concurrently; `out_action_count` must be null or
+/// valid for writes.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_node_tick(
     node: *mut ManyTierNode,
     now_ms: u64,
     out_action_count: *mut usize,
 ) -> ManyTierFfiStatus {
-    if node.is_null() || out_action_count.is_null() {
-        return ManyTierFfiStatus::NullPointer;
-    }
-    let handle = unsafe { &mut *node };
-    handle.actions = handle.node.tick(now_ms);
-    unsafe {
-        *out_action_count = handle.actions.len();
-    }
-    ManyTierFfiStatus::Ok
+    let call = |handle: &mut ManyTierNode| {
+        if node.is_null() || out_action_count.is_null() {
+            return ManyTierFfiStatus::NullPointer;
+        }
+        handle.actions = handle.node.tick(now_ms);
+        unsafe {
+            *out_action_count = handle.actions.len();
+        }
+        ManyTierFfiStatus::Ok
+    };
+    unsafe { guard_node(node, call) }
 }
 
 /// Process a received physical packet and store the resulting actions.
 ///
 /// The packet bytes are copied before processing because the Rust node may
 /// mutate the packet during decryption/decompression.
+///
+/// # Safety
+///
+/// `node` must be null or a live handle from [`manytier_node_new`] that no
+/// other call is using concurrently; `packet_ptr` must be null or valid for
+/// `packet_len` bytes of reads; `out_action_count` must be null or valid for
+/// writes.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_node_receive_packet(
     node: *mut ManyTierNode,
@@ -318,27 +373,36 @@ pub unsafe extern "C" fn manytier_node_receive_packet(
     now_ms: u64,
     out_action_count: *mut usize,
 ) -> ManyTierFfiStatus {
-    if node.is_null() || out_action_count.is_null() {
-        return ManyTierFfiStatus::NullPointer;
-    }
-    let packet = match unsafe_slice(packet_ptr, packet_len) {
-        Some(packet) => packet,
-        None => return ManyTierFfiStatus::NullPointer,
+    let call = |handle: &mut ManyTierNode| {
+        if node.is_null() || out_action_count.is_null() {
+            return ManyTierFfiStatus::NullPointer;
+        }
+        let packet = match unsafe { unsafe_slice(packet_ptr, packet_len) } {
+            Some(packet) => packet,
+            None => return ManyTierFfiStatus::NullPointer,
+        };
+        let from = match socket_address_from_ffi(from) {
+            Some(address) => address,
+            None => return ManyTierFfiStatus::InvalidSocketAddress,
+        };
+        let mut packet = packet.to_vec();
+        handle.actions = handle.node.receive_packet(&mut packet, from, now_ms);
+        unsafe {
+            *out_action_count = handle.actions.len();
+        }
+        ManyTierFfiStatus::Ok
     };
-    let from = match socket_address_from_ffi(from) {
-        Some(address) => address,
-        None => return ManyTierFfiStatus::InvalidSocketAddress,
-    };
-    let handle = unsafe { &mut *node };
-    let mut packet = packet.to_vec();
-    handle.actions = handle.node.receive_packet(&mut packet, from, now_ms);
-    unsafe {
-        *out_action_count = handle.actions.len();
-    }
-    ManyTierFfiStatus::Ok
+    unsafe { guard_node(node, call) }
 }
 
 /// Build WHOIS request packets for a flat list of 5-byte ZeroTier addresses.
+///
+/// # Safety
+///
+/// `node` must be null or a live handle from [`manytier_node_new`] that no
+/// other call is using concurrently; `addresses_ptr` must be null or valid
+/// for `address_count * 5` bytes of reads; `out_action_count` must be null
+/// or valid for writes.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_node_send_whois(
     node: *mut ManyTierNode,
@@ -347,39 +411,48 @@ pub unsafe extern "C" fn manytier_node_send_whois(
     now_ms: u64,
     out_action_count: *mut usize,
 ) -> ManyTierFfiStatus {
-    if node.is_null() || out_action_count.is_null() {
-        return ManyTierFfiStatus::NullPointer;
-    }
-
-    if address_count == 0 {
-        unsafe {
-            (*node).actions.clear();
-            *out_action_count = 0;
+    let call = |handle: &mut ManyTierNode| {
+        if node.is_null() || out_action_count.is_null() {
+            return ManyTierFfiStatus::NullPointer;
         }
-        return ManyTierFfiStatus::Ok;
-    }
 
-    let Some(address_len) = address_count.checked_mul(5) else {
-        return ManyTierFfiStatus::InvalidAddressList;
-    };
-    let address_bytes = match unsafe_slice(addresses_ptr, address_len) {
-        Some(bytes) => bytes,
-        None => return ManyTierFfiStatus::NullPointer,
-    };
-    let addresses: Vec<[u8; 5]> = address_bytes
-        .chunks_exact(5)
-        .map(|chunk| [chunk[0], chunk[1], chunk[2], chunk[3], chunk[4]])
-        .collect();
+        if address_count == 0 {
+            unsafe {
+                (*node).actions.clear();
+                *out_action_count = 0;
+            }
+            return ManyTierFfiStatus::Ok;
+        }
 
-    let handle = unsafe { &mut *node };
-    handle.actions = handle.node.send_whois(&addresses, now_ms);
-    unsafe {
-        *out_action_count = handle.actions.len();
-    }
-    ManyTierFfiStatus::Ok
+        let Some(address_len) = address_count.checked_mul(5) else {
+            return ManyTierFfiStatus::InvalidAddressList;
+        };
+        let address_bytes = match unsafe { unsafe_slice(addresses_ptr, address_len) } {
+            Some(bytes) => bytes,
+            None => return ManyTierFfiStatus::NullPointer,
+        };
+        let addresses: Vec<[u8; 5]> = address_bytes
+            .chunks_exact(5)
+            .map(|chunk| [chunk[0], chunk[1], chunk[2], chunk[3], chunk[4]])
+            .collect();
+
+        handle.actions = handle.node.send_whois(&addresses, now_ms);
+        unsafe {
+            *out_action_count = handle.actions.len();
+        }
+        ManyTierFfiStatus::Ok
+    };
+    unsafe { guard_node(node, call) }
 }
 
 /// Process an outbound virtual-network packet and store the resulting actions.
+///
+/// # Safety
+///
+/// `node` must be null or a live handle from [`manytier_node_new`] that no
+/// other call is using concurrently; `payload_ptr` must be null or valid for
+/// `payload_len` bytes of reads; `out_action_count` must be null or valid
+/// for writes.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_node_process_virtual_frame(
     node: *mut ManyTierNode,
@@ -390,31 +463,38 @@ pub unsafe extern "C" fn manytier_node_process_virtual_frame(
     now_ms: u64,
     out_action_count: *mut usize,
 ) -> ManyTierFfiStatus {
-    if node.is_null() || out_action_count.is_null() {
-        return ManyTierFfiStatus::NullPointer;
-    }
-    let payload = match unsafe_slice(payload_ptr, payload_len) {
-        Some(payload) => payload,
-        None => return ManyTierFfiStatus::NullPointer,
-    };
+    let call = |handle: &mut ManyTierNode| {
+        if node.is_null() || out_action_count.is_null() {
+            return ManyTierFfiStatus::NullPointer;
+        }
+        let payload = match unsafe { unsafe_slice(payload_ptr, payload_len) } {
+            Some(payload) => payload,
+            None => return ManyTierFfiStatus::NullPointer,
+        };
 
-    let handle = unsafe { &mut *node };
-    let our_address = *handle.node.identity.address.as_bytes();
-    handle.actions = zerotier_node::vl2::process_outbound_frame(
-        &mut handle.node,
-        network_id,
-        ethertype,
-        payload,
-        &our_address,
-        now_ms,
-    );
-    unsafe {
-        *out_action_count = handle.actions.len();
-    }
-    ManyTierFfiStatus::Ok
+        let our_address = *handle.node.identity.address.as_bytes();
+        handle.actions = zerotier_node::vl2::process_outbound_frame(
+            &mut handle.node,
+            network_id,
+            ethertype,
+            payload,
+            &our_address,
+            now_ms,
+        );
+        unsafe {
+            *out_action_count = handle.actions.len();
+        }
+        ManyTierFfiStatus::Ok
+    };
+    unsafe { guard_node(node, call) }
 }
 
 /// Return the number of actions currently stored on the handle.
+///
+/// # Safety
+///
+/// `node` must be null or a live handle from [`manytier_node_new`];
+/// `out_action_count` must be null or valid for writes.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_node_action_count(
     node: *const ManyTierNode,
@@ -423,6 +503,9 @@ pub unsafe extern "C" fn manytier_node_action_count(
     if node.is_null() || out_action_count.is_null() {
         return ManyTierFfiStatus::NullPointer;
     }
+    if unsafe { (*node).poisoned } {
+        return ManyTierFfiStatus::Panicked;
+    }
     unsafe {
         *out_action_count = (*node).actions.len();
     }
@@ -430,6 +513,13 @@ pub unsafe extern "C" fn manytier_node_action_count(
 }
 
 /// Copy a borrowed view of the pending action at `index` into `out_action`.
+///
+/// # Safety
+///
+/// `node` must be null or a live handle from [`manytier_node_new`];
+/// `out_action` must be null or valid for writes. The returned view borrows
+/// from the handle and is invalidated by the next call that replaces or
+/// clears its actions.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_node_action_view(
     node: *const ManyTierNode,
@@ -438,6 +528,9 @@ pub unsafe extern "C" fn manytier_node_action_view(
 ) -> ManyTierFfiStatus {
     if node.is_null() || out_action.is_null() {
         return ManyTierFfiStatus::NullPointer;
+    }
+    if unsafe { (*node).poisoned } {
+        return ManyTierFfiStatus::Panicked;
     }
     let handle = unsafe { &*node };
     let Some(action) = handle.actions.get(index) else {
@@ -450,10 +543,18 @@ pub unsafe extern "C" fn manytier_node_action_view(
 }
 
 /// Clear pending actions stored by the last bootstrap/tick/receive call.
+///
+/// # Safety
+///
+/// `node` must be null or a live handle from [`manytier_node_new`] that no
+/// other call is using concurrently.
 #[no_mangle]
 pub unsafe extern "C" fn manytier_node_clear_actions(node: *mut ManyTierNode) -> ManyTierFfiStatus {
     if node.is_null() {
         return ManyTierFfiStatus::NullPointer;
+    }
+    if unsafe { (*node).poisoned } {
+        return ManyTierFfiStatus::Panicked;
     }
     unsafe {
         (*node).actions.clear();
@@ -461,7 +562,41 @@ pub unsafe extern "C" fn manytier_node_clear_actions(node: *mut ManyTierNode) ->
     ManyTierFfiStatus::Ok
 }
 
-fn unsafe_slice<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
+/// Borrow exclusively for an engine operation; poison the handle after a panic.
+///
+/// # Safety
+/// `node` must be null or a live handle with no concurrent readers/writers.
+unsafe fn guard_node<F>(node: *mut ManyTierNode, f: F) -> ManyTierFfiStatus
+where
+    F: FnOnce(&mut ManyTierNode) -> ManyTierFfiStatus,
+{
+    let Some(handle) = (unsafe { node.as_mut() }) else {
+        return ManyTierFfiStatus::NullPointer;
+    };
+    if handle.poisoned {
+        return ManyTierFfiStatus::Panicked;
+    }
+    let status = guard(|| f(handle));
+    if status == ManyTierFfiStatus::Panicked {
+        handle.poisoned = true;
+        handle.actions.clear();
+    }
+    status
+}
+
+/// Run an entry point body, converting a panic into [`ManyTierFfiStatus::Panicked`]
+/// instead of unwinding across the C ABI (which aborts the host process).
+fn guard<F: FnOnce() -> ManyTierFfiStatus>(f: F) -> ManyTierFfiStatus {
+    match panic::catch_unwind(panic::AssertUnwindSafe(f)) {
+        Ok(status) => status,
+        Err(_) => ManyTierFfiStatus::Panicked,
+    }
+}
+
+/// # Safety
+///
+/// `ptr` must be null or valid for `len` bytes of reads for the lifetime `'a`.
+unsafe fn unsafe_slice<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     if ptr.is_null() {
         return None;
     }
@@ -656,6 +791,70 @@ mod tests {
     use super::*;
 
     const CLIENT_SECRET: &str = "faa900da4a:0:fd0c3dc3ff88ff7cbac1df44f638aa22e69a13d4f9cc90f9fb15c882c4f13e732af074384f2b44a3fc211ea490259bcf1d6cd3b6aefc19a92accef90f73ca9ce:254ad73a7b1478e7283e6ab40a81b017dd2c7296b53a6f5348b30a33f890bef1e015930d2b36979bb57bd0f83ccb01c21dfdadc446d641c49a0f9c478905082a";
+
+    #[test]
+    fn panic_poisoning_rejects_reuse_and_keeps_handle_freeable() {
+        let node = new_test_node();
+        let status = unsafe {
+            guard_node(node, |handle| {
+                handle
+                    .actions
+                    .push(NodeAction::DestinationUnknown { network_id: 1 });
+                panic!("simulated engine failure after mutation");
+            })
+        };
+        assert_eq!(status, ManyTierFfiStatus::Panicked);
+        assert!(unsafe { (*node).actions.is_empty() });
+        assert_eq!(
+            unsafe { guard_node(node, |_| panic!("must not run")) },
+            ManyTierFfiStatus::Panicked
+        );
+        let mut count = 123;
+        let mut address = [0; 5];
+        let mut view = ManyTierFfiActionView::default();
+        assert_eq!(
+            unsafe { manytier_node_tick(node, 1, &mut count) },
+            ManyTierFfiStatus::Panicked
+        );
+        assert_eq!(
+            unsafe { manytier_node_bootstrap(node, 1, &mut count) },
+            ManyTierFfiStatus::Panicked
+        );
+        assert_eq!(
+            unsafe { manytier_node_action_count(node, &mut count) },
+            ManyTierFfiStatus::Panicked
+        );
+        assert_eq!(
+            unsafe { manytier_node_address(node, address.as_mut_ptr()) },
+            ManyTierFfiStatus::Panicked
+        );
+        assert_eq!(
+            unsafe { manytier_node_action_view(node, 0, &mut view) },
+            ManyTierFfiStatus::Panicked
+        );
+        assert_eq!(
+            unsafe { manytier_node_clear_actions(node) },
+            ManyTierFfiStatus::Panicked
+        );
+        assert_eq!(count, 123, "failed calls do not publish output");
+        unsafe { manytier_node_free(node) };
+    }
+
+    #[test]
+    fn guard_preserves_error_status_and_null_output_on_failed_creation() {
+        assert_eq!(
+            guard(|| ManyTierFfiStatus::InvalidPlanet),
+            ManyTierFfiStatus::InvalidPlanet
+        );
+        let mut node = ptr::dangling_mut();
+        let status = unsafe { manytier_node_new(ptr::null(), 0, ptr::null(), 0, 0, &mut node) };
+        assert_eq!(status, ManyTierFfiStatus::NullPointer);
+        assert!(node.is_null());
+        assert_eq!(
+            unsafe { guard_node(ptr::null_mut(), |_| panic!("must not run")) },
+            ManyTierFfiStatus::NullPointer
+        );
+    }
 
     #[test]
     fn default_planet_returns_embedded_bytes() {
