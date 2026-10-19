@@ -29,3 +29,6 @@ zerotier-node = { workspace = true, features = ["native"] }
 zerotier-protocol = { workspace = true }
 getrandom = { version = "0.2" }
 rand_core = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+tempfile = "3"
