@@ -4,8 +4,10 @@
 //! the only crate in the workspace permitted to use `unsafe` (required for
 //! the C ABI surface).
 //!
-//! Unwinding panics become `Panicked`; aborting panics/allocation failures cannot
-//! be caught. After `Panicked`, free the handle: further operations reject it.
+//! Engine-operation unwinding panics become `Panicked`; aborting panics and
+//! allocation failures cannot be caught. Identity RNG panics retain the
+//! `RandomFailed` status. After `Panicked`, free the handle: further operations
+//! reject it.
 //! Output values are valid only on `Ok` (except the documented size query).
 //! Previously borrowed action pointers are invalid after an action-producing
 //! call, including one returning `Panicked`.
