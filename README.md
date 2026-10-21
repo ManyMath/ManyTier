@@ -103,8 +103,16 @@ cargo check --target wasm32-unknown-unknown -p zerotier-crypto -p zerotier-proto
 Protocol behavior is additionally validated in network simulation and against
 real official `zerotier-one` binaries: see `tests/shadow/` for the Shadow
 simulation configs, the privileged interop lanes, and the evidence-bundle
-contract. `.gitea/workflows/` holds the CI definitions (full interop CI runs
-on `v*` tags).
+contract. `.gitea/workflows/` owns private CI: main and maintenance branches
+run Rust validation, dependency auditing, target checks and the Linux Flutter
+FFI consumer smoke. Tags and manual dispatch additionally run Docker checks and
+produce private candidate artifacts. Privileged interoperability remains a
+separate manual lane on its provisioned runner.
+
+GitHub is an owner-managed public mirror. The future GitHub release workflow
+requires manual dispatch with an existing release tag; creating a draft release
+requires a separate explicit input. It is not exercised by private CI and tag
+pushes do not publish. No registry publication runs in these workflows.
 
 ## License
 

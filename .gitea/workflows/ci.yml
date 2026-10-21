@@ -1,11 +1,15 @@
 name: CI
 
-# Tag-triggered by design: this lane runs on release tags (v*), not on
-# every push/merge. Use workflow_dispatch for an ad hoc run.
+# Private primary validation. Maintenance branches run ordinary build/test gates.
+# Tags and manual dispatch additionally produce PRIVATE candidate artifacts.
 on:
   push:
+    branches: [main, "maintenance/**"]
     tags: ["v*"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -14,8 +18,14 @@ env:
 jobs:
   fmt:
     name: Format
-    runs-on: ubuntu-latest
+    runs-on: manymath-maintenance-linux-x64
     steps:
+      - name: Require the private primary forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
+          test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -25,31 +35,49 @@ jobs:
 
   clippy:
     name: Clippy
-    runs-on: ubuntu-latest
+    runs-on: manymath-maintenance-linux-x64
     steps:
+      - name: Require the private primary forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
+          test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.94.0
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
   test:
     name: Test
-    runs-on: ubuntu-latest
+    runs-on: manymath-maintenance-linux-x64
     steps:
+      - name: Require the private primary forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
+          test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.94.0
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --all
+      - run: cargo test --locked --all
 
   wasm-check:
     name: WASM Compilation Check
-    runs-on: ubuntu-latest
+    runs-on: manymath-maintenance-linux-x64
     steps:
+      - name: Require the private primary forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
+          test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -57,16 +85,22 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - name: Check zerotier-crypto (wasm32-unknown-unknown)
-        run: cargo check --target wasm32-unknown-unknown -p zerotier-crypto --no-default-features
+        run: cargo check --locked --target wasm32-unknown-unknown -p zerotier-crypto --no-default-features
       - name: Check zerotier-protocol (wasm32-unknown-unknown)
-        run: cargo check --target wasm32-unknown-unknown -p zerotier-protocol --no-default-features
+        run: cargo check --locked --target wasm32-unknown-unknown -p zerotier-protocol --no-default-features
       - name: Check zerotier-node (wasm32-unknown-unknown)
-        run: cargo check --target wasm32-unknown-unknown -p zerotier-node --no-default-features
+        run: cargo check --locked --target wasm32-unknown-unknown -p zerotier-node --no-default-features
 
   wasm-test:
     name: WASM Test (wasm-pack test --node)
-    runs-on: ubuntu-latest
+    runs-on: manymath-maintenance-linux-x64
     steps:
+      - name: Require the private primary forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
+          test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -83,8 +117,14 @@ jobs:
 
   audit:
     name: Dependency Audit
-    runs-on: ubuntu-latest
+    runs-on: manymath-maintenance-linux-x64
     steps:
+      - name: Require the private primary forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
+          test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -96,11 +136,18 @@ jobs:
       - run: cargo deny check
       - run: cargo audit --file fuzz/Cargo.lock
       - run: (cd fuzz && cargo deny check)
+      - run: cargo check --locked --manifest-path fuzz/Cargo.toml
 
   wasi-check:
     name: WASI Compilation Check
-    runs-on: ubuntu-latest
+    runs-on: manymath-maintenance-linux-x64
     steps:
+      - name: Require the private primary forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
+          test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -108,16 +155,46 @@ jobs:
           targets: wasm32-wasip1
       - uses: Swatinem/rust-cache@v2
       - name: Check zerotier-crypto (wasm32-wasip1)
-        run: cargo check --target wasm32-wasip1 -p zerotier-crypto --no-default-features
+        run: cargo check --locked --target wasm32-wasip1 -p zerotier-crypto --no-default-features
       - name: Check zerotier-protocol (wasm32-wasip1)
-        run: cargo check --target wasm32-wasip1 -p zerotier-protocol --no-default-features
+        run: cargo check --locked --target wasm32-wasip1 -p zerotier-protocol --no-default-features
       - name: Check zerotier-node (wasm32-wasip1)
-        run: cargo check --target wasm32-wasip1 -p zerotier-node --no-default-features
+        run: cargo check --locked --target wasm32-wasip1 -p zerotier-node --no-default-features
+
+  flutter-native:
+    name: Flutter consumer with the native FFI library
+    runs-on: manymath-maintenance-linux-x64
+    timeout-minutes: 20
+    steps:
+      - name: Require the private primary forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
+          test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
+      - uses: actions/checkout@v4
+      - name: Build the native library
+        run: cargo build --locked -p zerotier-ffi
+      - name: Exercise native loading and handle ownership
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MANYTIER_FFI_LIBRARY="$PWD/target/debug/libzerotier_ffi.so"
+          cd apps/ManyTier
+          flutter pub get
+          flutter test --no-pub test/native_ffi_smoke_test.dart test/embedded_node_test.dart test/embedded_node_runtime_test.dart
 
   docker-build:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     name: Docker Build & Smoke Test
-    runs-on: ubuntu-latest
+    runs-on: manymath-maintenance-linux-x64
     steps:
+      - name: Require the private primary forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
+          test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
       - name: Build image
         run: docker build -t manytier:ci .
@@ -142,23 +219,30 @@ jobs:
           docker volume rm manytier-ci-data 2>/dev/null || true
 
   release-linux:
-    name: Release Binary (${{ matrix.target }})
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    name: Private Candidate Binary (${{ matrix.target }})
     needs: [fmt, clippy, test]
-    runs-on: ubuntu-latest
+    runs-on: manymath-maintenance-linux-x64
     strategy:
       fail-fast: false
       matrix:
         target: [x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl]
     steps:
+      - name: Require the private primary forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
+          test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.94.0
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - name: Install musl-tools
+      - name: Require provisioned musl compiler
         if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        run: command -v musl-gcc
       - name: Build release binary
         env:
           # Ubuntu's musl-tools package only ships an unprefixed `musl-gcc`,
@@ -169,7 +253,7 @@ jobs:
       - name: Package
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          version="${GITHUB_SHA:0:12}"
           out="manytier-${version}-${{ matrix.target }}"
           mkdir -p "$out"
           cp "target/${{ matrix.target }}/release/manytier" "$out/"
