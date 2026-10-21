@@ -13,6 +13,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  RUSTUP_TOOLCHAIN: "1.94.0"
   RUSTFLAGS: "-D warnings"
 
 jobs:
@@ -27,10 +28,10 @@ jobs:
           test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
           test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.94.0
-          components: rustfmt
+      - name: Verify the provisioned Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
       - run: cargo fmt --all --check
 
   clippy:
@@ -44,10 +45,10 @@ jobs:
           test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
           test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.94.0
-          components: clippy
+      - name: Verify the provisioned Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
@@ -62,9 +63,10 @@ jobs:
           test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
           test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.94.0
+      - name: Verify the provisioned Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --all
 
@@ -79,10 +81,10 @@ jobs:
           test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
           test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.94.0
-          targets: wasm32-unknown-unknown
+      - name: Verify the provisioned Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
       - uses: Swatinem/rust-cache@v2
       - name: Check zerotier-crypto (wasm32-unknown-unknown)
         run: cargo check --locked --target wasm32-unknown-unknown -p zerotier-crypto --no-default-features
@@ -102,14 +104,15 @@ jobs:
           test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
           test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.94.0
-          targets: wasm32-unknown-unknown
+      - name: Verify the provisioned Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
       - uses: Swatinem/rust-cache@v2
-      - uses: jetli/wasm-pack-action@v0.4.0
-        with:
-          version: "latest"
+      - name: Verify provisioned WASM tools
+        run: |
+          wasm-pack --version
+          node --version
       - name: Test zerotier-crypto (wasm-pack test --node)
         run: wasm-pack test --node crates/zerotier-crypto
       - name: Test zerotier-protocol (wasm-pack test --node)
@@ -126,12 +129,15 @@ jobs:
           test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
           test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.94.0
+      - name: Verify the provisioned Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
       - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@cargo-audit
-      - uses: taiki-e/install-action@cargo-deny
+      - name: Verify provisioned audit tools
+        run: |
+          cargo audit --version
+          cargo deny --version
       - run: cargo audit
       - run: cargo deny check
       - run: cargo audit --file fuzz/Cargo.lock
@@ -149,10 +155,10 @@ jobs:
           test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
           test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.94.0
-          targets: wasm32-wasip1
+      - name: Verify the provisioned Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
       - uses: Swatinem/rust-cache@v2
       - name: Check zerotier-crypto (wasm32-wasip1)
         run: cargo check --locked --target wasm32-wasip1 -p zerotier-crypto --no-default-features
@@ -235,10 +241,10 @@ jobs:
           test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
           test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.94.0
-          targets: ${{ matrix.target }}
+      - name: Verify the provisioned Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
       - uses: Swatinem/rust-cache@v2
       - name: Require provisioned musl compiler
         if: matrix.target == 'x86_64-unknown-linux-musl'
