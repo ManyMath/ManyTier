@@ -13,6 +13,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Host runners share provisioned tools: never use SDK installers or
+  # rust-cache cleanup actions that mutate the shared Cargo bin/registry.
   RUSTUP_TOOLCHAIN: "1.94.0"
   RUSTFLAGS: "-D warnings"
 
@@ -49,7 +51,6 @@ jobs:
         run: |
           rustc --version
           cargo --version
-      - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
   test:
@@ -67,7 +68,6 @@ jobs:
         run: |
           rustc --version
           cargo --version
-      - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --all
 
   wasm-check:
@@ -85,7 +85,6 @@ jobs:
         run: |
           rustc --version
           cargo --version
-      - uses: Swatinem/rust-cache@v2
       - name: Check zerotier-crypto (wasm32-unknown-unknown)
         run: cargo check --locked --target wasm32-unknown-unknown -p zerotier-crypto --no-default-features
       - name: Check zerotier-protocol (wasm32-unknown-unknown)
@@ -108,7 +107,6 @@ jobs:
         run: |
           rustc --version
           cargo --version
-      - uses: Swatinem/rust-cache@v2
       - name: Verify provisioned WASM tools
         run: |
           wasm-pack --version
@@ -133,7 +131,6 @@ jobs:
         run: |
           rustc --version
           cargo --version
-      - uses: Swatinem/rust-cache@v2
       - name: Verify provisioned audit tools
         run: |
           cargo audit --version
@@ -159,7 +156,6 @@ jobs:
         run: |
           rustc --version
           cargo --version
-      - uses: Swatinem/rust-cache@v2
       - name: Check zerotier-crypto (wasm32-wasip1)
         run: cargo check --locked --target wasm32-wasip1 -p zerotier-crypto --no-default-features
       - name: Check zerotier-protocol (wasm32-wasip1)
@@ -245,7 +241,6 @@ jobs:
         run: |
           rustc --version
           cargo --version
-      - uses: Swatinem/rust-cache@v2
       - name: Require provisioned musl compiler
         if: matrix.target == 'x86_64-unknown-linux-musl'
         run: command -v musl-gcc
