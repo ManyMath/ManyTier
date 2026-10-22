@@ -13,6 +13,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_HOME: ${{ runner.temp }}/manytier-cargo-${{ github.run_id }}-${{ github.job }}
   # Host runners share provisioned tools: never use SDK installers or
   # rust-cache cleanup actions that mutate the shared Cargo bin/registry.
   RUSTUP_TOOLCHAIN: "1.94.0"
