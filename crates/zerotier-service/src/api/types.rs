@@ -218,10 +218,11 @@ pub struct UpdateNetworkRequest {
     pub name: Option<String>,
     /// New privacy setting.
     pub private: Option<bool>,
-    /// New multicast limit.
+    /// New multicast limit. Wider than stored so the handler can reject an
+    /// out-of-range value with a 400 rather than a deserialization error.
     #[serde(rename = "multicastLimit")]
-    pub multicast_limit: Option<u32>,
-    pub mtu: Option<u16>,
+    pub multicast_limit: Option<u64>,
+    pub mtu: Option<u64>,
     /// New v4 assignment mode.
     #[serde(rename = "v4AssignMode")]
     pub v4_assign_mode: Option<serde_json::Value>,

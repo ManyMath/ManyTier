@@ -53,6 +53,12 @@ fn error_response(status: StatusCode, message: &str) -> ApiError {
     (status, Json(serde_json::json!({ "message": message })))
 }
 
+/// The detail (often a SQLite message) is logged, not sent to the client.
+fn internal_error(error: impl std::fmt::Display) -> ApiError {
+    tracing::warn!(error = %error, "controller API request failed");
+    error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+}
+
 fn parse_network_id(hex: &str) -> Result<u64, ApiError> {
     u64::from_str_radix(hex, 16)
         .map_err(|_| error_response(StatusCode::BAD_REQUEST, "invalid network ID hex"))
@@ -60,7 +66,9 @@ fn parse_network_id(hex: &str) -> Result<u64, ApiError> {
 
 fn parse_node_id_bytes(hex: &str) -> Result<[u8; 5], ApiError> {
     let val = u64::from_str_radix(hex, 16)
-        .map_err(|_| error_response(StatusCode::BAD_REQUEST, "invalid node ID hex"))?;
+        .ok()
+        .filter(|val| *val <= 0xff_ffff_ffff)
+        .ok_or_else(|| error_response(StatusCode::BAD_REQUEST, "invalid node ID hex"))?;
     Ok([
         (val >> 32) as u8,
         (val >> 24) as u8,
@@ -149,11 +157,7 @@ async fn list_networks(State(state): State<Arc<AppState>>) -> Result<impl IntoRe
         .as_ref()
         .ok_or_else(|| error_response(StatusCode::NOT_FOUND, "controller not enabled"))?;
     let ctrl = controller.lock().await;
-    let ids = ctrl
-        .storage
-        .list_networks()
-        .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+    let ids = ctrl.storage.list_networks().await.map_err(internal_error)?;
     let hex_ids: Vec<String> = ids.iter().map(|id| format_network_id(*id)).collect();
     Ok(Json(hex_ids))
 }
@@ -173,20 +177,20 @@ async fn get_network(
         .storage
         .get_network(network_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?
+        .map_err(internal_error)?
         .ok_or_else(|| error_response(StatusCode::NOT_FOUND, "network not found"))?;
 
     let pools = ctrl
         .storage
         .get_ip_pools(network_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+        .map_err(internal_error)?;
 
     let routes = ctrl
         .storage
         .get_routes(network_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+        .map_err(internal_error)?;
 
     let response = network_to_response(network, &pools, &routes);
 
@@ -196,7 +200,7 @@ async fn get_network(
 /// POST /controller/network/{nwid} -- create new network or update existing.
 ///
 /// If nwid ends with "______" (6 underscores), it is a create request.
-/// The prefix before the underscores is the controller address.
+/// The prefix before the underscores must be this controller's address.
 /// Otherwise, it is an update to an existing network.
 async fn update_network(
     State(state): State<Arc<AppState>>,
@@ -207,13 +211,19 @@ async fn update_network(
         .controller
         .as_ref()
         .ok_or_else(|| error_response(StatusCode::NOT_FOUND, "controller not enabled"))?;
+    let checked = check_network_update(&body)?;
 
-    if nwid.ends_with("______") {
+    if let Some(prefix) = nwid.strip_suffix("______") {
         // Create new network
         let ctrl = controller.lock().await;
+        if !prefix.eq_ignore_ascii_case(&format_node_id(&ctrl.address)) {
+            return Err(error_response(
+                StatusCode::BAD_REQUEST,
+                "a new network ID must start with this controller's address",
+            ));
+        }
         let mut random_bytes = [0u8; 4];
-        getrandom::getrandom(&mut random_bytes)
-            .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+        getrandom::getrandom(&mut random_bytes).map_err(internal_error)?;
         let random_24 = u32::from_be_bytes(random_bytes) & 0x00FFFFFF;
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -223,7 +233,7 @@ async fn update_network(
         let network_id = ctrl
             .create_network(random_24, now_ms)
             .await
-            .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+            .map_err(internal_error)?;
 
         // Apply any fields from the request body
         if body.name.is_some()
@@ -236,15 +246,17 @@ async fn update_network(
             || body.capabilities.is_some()
             || body.tags.is_some()
         {
-            if let Some(mut network) =
-                ctrl.storage.get_network(network_id).await.map_err(|e| {
-                    error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e))
-                })?
+            if let Some(mut network) = ctrl
+                .storage
+                .get_network(network_id)
+                .await
+                .map_err(internal_error)?
             {
-                apply_network_updates(&mut network, &body);
-                ctrl.storage.update_network(&network).await.map_err(|e| {
-                    error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e))
-                })?;
+                apply_network_updates(&mut network, &body, checked);
+                ctrl.storage
+                    .update_network(&network)
+                    .await
+                    .map_err(internal_error)?;
             }
         }
 
@@ -254,9 +266,7 @@ async fn update_network(
             ctrl.storage
                 .set_ip_pools(network_id, &parsed)
                 .await
-                .map_err(|e| {
-                    error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e))
-                })?;
+                .map_err(internal_error)?;
         }
 
         // Apply routes if provided
@@ -265,9 +275,7 @@ async fn update_network(
             ctrl.storage
                 .set_routes(network_id, &parsed)
                 .await
-                .map_err(|e| {
-                    error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e))
-                })?;
+                .map_err(internal_error)?;
         }
 
         // Return the created network
@@ -275,21 +283,23 @@ async fn update_network(
             .storage
             .get_network(network_id)
             .await
-            .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?
+            .map_err(internal_error)?
             .ok_or_else(|| {
                 error_response(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "created network not found",
                 )
             })?;
-        let ip_pools =
-            ctrl.storage.get_ip_pools(network_id).await.map_err(|e| {
-                error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e))
-            })?;
-        let routes =
-            ctrl.storage.get_routes(network_id).await.map_err(|e| {
-                error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e))
-            })?;
+        let ip_pools = ctrl
+            .storage
+            .get_ip_pools(network_id)
+            .await
+            .map_err(internal_error)?;
+        let routes = ctrl
+            .storage
+            .get_routes(network_id)
+            .await
+            .map_err(internal_error)?;
 
         return Ok(Json(network_to_response(network, &ip_pools, &routes)));
     }
@@ -301,16 +311,16 @@ async fn update_network(
         .storage
         .get_network(network_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?
+        .map_err(internal_error)?
         .ok_or_else(|| error_response(StatusCode::NOT_FOUND, "network not found"))?;
 
-    apply_network_updates(&mut network, &body);
+    apply_network_updates(&mut network, &body, checked);
     network.revision += 1;
 
     ctrl.storage
         .update_network(&network)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+        .map_err(internal_error)?;
 
     // Update IP pools if provided
     if let Some(ref pools) = body.ip_assignment_pools {
@@ -318,7 +328,7 @@ async fn update_network(
         ctrl.storage
             .set_ip_pools(network_id, &parsed)
             .await
-            .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+            .map_err(internal_error)?;
     }
 
     // Update routes if provided
@@ -327,28 +337,89 @@ async fn update_network(
         ctrl.storage
             .set_routes(network_id, &parsed)
             .await
-            .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+            .map_err(internal_error)?;
     }
 
     let ip_pools = ctrl
         .storage
         .get_ip_pools(network_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+        .map_err(internal_error)?;
 
     let routes = ctrl
         .storage
         .get_routes(network_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+        .map_err(internal_error)?;
 
     Ok(Json(network_to_response(network, &ip_pools, &routes)))
+}
+
+/// ZeroTierOne's `ZT_MIN_MTU` and `ZT_MAX_MTU`.
+const MIN_NETWORK_MTU: u16 = 1280;
+const MAX_NETWORK_MTU: u16 = 10_000;
+
+/// Numeric and rule fields checked before any storage mutation.
+/// This is not an atomic request transaction: subsequent storage failures can
+/// leave earlier writes applied. IP pool and route parsing is unchanged.
+struct CheckedNetworkUpdate {
+    mtu: Option<u16>,
+    multicast_limit: Option<u32>,
+    rules: Option<Vec<zerotier_node::controller::rules::Rule>>,
+    capabilities: Option<Vec<zerotier_node::controller::rules::Capability>>,
+}
+
+fn check_network_update(body: &UpdateNetworkRequest) -> Result<CheckedNetworkUpdate, ApiError> {
+    let bad_request = |message: String| error_response(StatusCode::BAD_REQUEST, &message);
+    let mtu = body
+        .mtu
+        .map(|mtu| {
+            u16::try_from(mtu)
+                .ok()
+                .filter(|mtu| (MIN_NETWORK_MTU..=MAX_NETWORK_MTU).contains(mtu))
+                .ok_or_else(|| {
+                    bad_request(format!(
+                        "mtu must be from {MIN_NETWORK_MTU} to {MAX_NETWORK_MTU}, got {mtu}"
+                    ))
+                })
+        })
+        .transpose()?;
+    let multicast_limit = body
+        .multicast_limit
+        .map(|limit| {
+            u32::try_from(limit).map_err(|_| {
+                bad_request(format!(
+                    "multicastLimit must be at most {}, got {limit}",
+                    u32::MAX
+                ))
+            })
+        })
+        .transpose()?;
+    let rules = body
+        .rules
+        .as_ref()
+        .map(|rules| rules.iter().map(rule_from_response).collect())
+        .transpose()
+        .map_err(bad_request)?;
+    let capabilities = body
+        .capabilities
+        .as_ref()
+        .map(|caps| caps.iter().map(capability_from_response).collect())
+        .transpose()
+        .map_err(bad_request)?;
+    Ok(CheckedNetworkUpdate {
+        mtu,
+        multicast_limit,
+        rules,
+        capabilities,
+    })
 }
 
 /// Apply partial updates from an UpdateNetworkRequest to a NetworkRecord.
 fn apply_network_updates(
     network: &mut zerotier_node::controller::types::NetworkRecord,
     body: &UpdateNetworkRequest,
+    checked: CheckedNetworkUpdate,
 ) {
     if let Some(ref name) = body.name {
         network.name = name.clone();
@@ -356,10 +427,10 @@ fn apply_network_updates(
     if let Some(private) = body.private {
         network.private = private;
     }
-    if let Some(limit) = body.multicast_limit {
+    if let Some(limit) = checked.multicast_limit {
         network.multicast_limit = limit;
     }
-    if let Some(mtu) = body.mtu {
+    if let Some(mtu) = checked.mtu {
         network.mtu = mtu;
     }
     if let Some(broadcast) = body.enable_broadcast {
@@ -374,11 +445,11 @@ fn apply_network_updates(
             };
         }
     }
-    if let Some(ref rules) = body.rules {
-        network.rules = rules.iter().map(rule_from_response).collect();
+    if let Some(rules) = checked.rules {
+        network.rules = rules;
     }
-    if let Some(ref caps) = body.capabilities {
-        network.capabilities = caps.iter().map(capability_from_response).collect();
+    if let Some(capabilities) = checked.capabilities {
+        network.capabilities = capabilities;
     }
     if let Some(ref tags) = body.tags {
         network.tags = tags.iter().map(tag_definition_from_response).collect();
@@ -397,22 +468,24 @@ fn rule_to_response(rule: &zerotier_node::controller::rules::Rule) -> RuleRespon
     }
 }
 
-fn rule_from_response(rule: &RuleResponse) -> zerotier_node::controller::rules::Rule {
-    let value = if rule.value.is_empty() {
-        rule.fields
-            .as_ref()
-            .and_then(|f| rule_fields_from_json(rule.rule_type, f))
-            .map(|f| zerotier_node::controller::rules::encode_rule_fields(&f))
-            .unwrap_or_default()
-    } else {
-        rule.value.clone()
+fn rule_from_response(
+    rule: &RuleResponse,
+) -> Result<zerotier_node::controller::rules::Rule, String> {
+    use zerotier_node::controller::rules::{encode_rule_fields, rule_type_name};
+
+    let value = match &rule.fields {
+        Some(fields) if rule.value.is_empty() => rule_fields_from_json(rule.rule_type, fields)
+            .map_err(|e| format!("{} rule: {e}", rule_type_name(rule.rule_type)))?
+            .map(|f| encode_rule_fields(&f))
+            .unwrap_or_default(),
+        _ => rule.value.clone(),
     };
-    zerotier_node::controller::rules::Rule {
+    Ok(zerotier_node::controller::rules::Rule {
         rule_type: rule.rule_type,
         not_flag: rule.not,
         or_flag: rule.or_flag,
         value,
-    }
+    })
 }
 
 /// Render decoded rule fields into official's per-rule-type JSON key names
@@ -496,12 +569,15 @@ fn rule_fields_to_json(fields: zerotier_node::controller::rules::RuleFields) -> 
 }
 
 /// Parse official's per-rule-type JSON fields back into [`RuleFields`] for a
-/// given rule type, the inverse of [`rule_fields_to_json`]. Returns `None` if
-/// the JSON is missing required keys or the rule type has no field shape.
+/// given rule type, the inverse of [`rule_fields_to_json`]. `Ok(None)` means
+/// the rule type has no field shape; a missing, malformed or out-of-range
+/// field is an error naming it, never a silently truncated value.
 fn rule_fields_from_json(
     rule_type: u8,
     json: &serde_json::Value,
-) -> Option<zerotier_node::controller::rules::RuleFields> {
+) -> Result<Option<zerotier_node::controller::rules::RuleFields>, String> {
+    use std::fmt::Display;
+    use std::ops::RangeInclusive;
     use zerotier_node::controller::rules::{
         RuleFields, ACTION_REDIRECT, ACTION_TEE, ACTION_WATCH, MATCH_CHARACTERISTICS,
         MATCH_DEST_ZEROTIER_ADDRESS, MATCH_ETHERTYPE, MATCH_FRAME_SIZE_RANGE, MATCH_ICMP,
@@ -513,110 +589,147 @@ fn rule_fields_from_json(
         MATCH_TAG_SENDER, MATCH_VLAN_DEI, MATCH_VLAN_ID, MATCH_VLAN_PCP,
     };
 
-    fn u(json: &serde_json::Value, key: &str) -> Option<u64> {
-        json.get(key).and_then(|v| v.as_u64())
+    const MAX_ZT_ADDRESS: u64 = 0xff_ffff_ffff;
+
+    fn int<T>(json: &serde_json::Value, key: &str, range: RangeInclusive<T>) -> Result<T, String>
+    where
+        T: TryFrom<u64> + PartialOrd + Display,
+    {
+        let value = json.get(key).ok_or_else(|| format!("missing {key}"))?;
+        value
+            .as_u64()
+            .and_then(|v| T::try_from(v).ok())
+            .filter(|v| range.contains(v))
+            .ok_or_else(|| {
+                format!(
+                    "{key} must be an integer from {} to {}, got {value}",
+                    range.start(),
+                    range.end()
+                )
+            })
     }
-    fn hex_addr(json: &serde_json::Value, key: &str) -> Option<u64> {
+    fn opt_int<T>(
+        json: &serde_json::Value,
+        key: &str,
+        range: RangeInclusive<T>,
+    ) -> Result<Option<T>, String>
+    where
+        T: TryFrom<u64> + PartialOrd + Display,
+    {
+        match json.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(_) => int(json, key, range).map(Some),
+        }
+    }
+    fn hex(json: &serde_json::Value, key: &str, max: u64) -> Result<u64, String> {
         json.get(key)
             .and_then(|v| v.as_str())
             .and_then(|s| u64::from_str_radix(s, 16).ok())
+            .filter(|v| *v <= max)
+            .ok_or_else(|| format!("{key} must be a hex string no larger than {max:x}"))
     }
-    fn hex_u64(json: &serde_json::Value, key: &str) -> Option<u64> {
-        json.get(key)
+    fn ip_with_prefix<A: std::str::FromStr>(
+        json: &serde_json::Value,
+        max_bits: u8,
+    ) -> Result<(A, u8), String> {
+        let s = json
+            .get("ip")
             .and_then(|v| v.as_str())
-            .and_then(|s| u64::from_str_radix(s, 16).ok())
+            .ok_or("missing ip")?;
+        s.split_once('/')
+            .and_then(|(addr, bits)| {
+                let bits = bits.parse::<u8>().ok().filter(|bits| *bits <= max_bits)?;
+                Some((addr.parse().ok()?, bits))
+            })
+            .ok_or_else(|| format!("ip must be an address with a /0-{max_bits} prefix, got {s:?}"))
     }
 
-    match rule_type & 0x3F {
-        ACTION_TEE | ACTION_WATCH | ACTION_REDIRECT => Some(RuleFields::Forward {
-            address: hex_addr(json, "address")?,
-            flags: u(json, "flags").unwrap_or(0) as u32,
-            length: u(json, "length").unwrap_or(0) as u16,
-        }),
+    let fields = match rule_type & 0x3F {
+        ACTION_TEE | ACTION_WATCH | ACTION_REDIRECT => RuleFields::Forward {
+            address: hex(json, "address", MAX_ZT_ADDRESS)?,
+            flags: opt_int(json, "flags", 0..=u32::MAX)?.unwrap_or(0),
+            length: opt_int(json, "length", 0..=u16::MAX)?.unwrap_or(0),
+        },
         MATCH_SOURCE_ZEROTIER_ADDRESS | MATCH_DEST_ZEROTIER_ADDRESS => {
-            Some(RuleFields::ZtAddress(hex_addr(json, "zt")?))
+            RuleFields::ZtAddress(hex(json, "zt", MAX_ZT_ADDRESS)?)
         }
-        MATCH_VLAN_ID => Some(RuleFields::VlanId(u(json, "vlanId")? as u16)),
-        MATCH_VLAN_PCP => Some(RuleFields::VlanPcp(u(json, "vlanPcp")? as u8)),
-        MATCH_VLAN_DEI => Some(RuleFields::VlanDei(u(json, "vlanDei")? as u8)),
+        MATCH_VLAN_ID => RuleFields::VlanId(int(json, "vlanId", 0..=4095)?),
+        MATCH_VLAN_PCP => RuleFields::VlanPcp(int(json, "vlanPcp", 0..=7)?),
+        MATCH_VLAN_DEI => RuleFields::VlanDei(int(json, "vlanDei", 0..=1)?),
         MATCH_MAC_SOURCE | MATCH_MAC_DEST => {
-            let s = json.get("mac")?.as_str()?;
+            let s = json
+                .get("mac")
+                .and_then(|v| v.as_str())
+                .ok_or("missing mac")?;
             let bytes: Vec<u8> = s
                 .split(':')
                 .map(|h| u8::from_str_radix(h, 16))
                 .collect::<Result<_, _>>()
-                .ok()?;
-            let mut mac = [0u8; 6];
-            if bytes.len() != 6 {
-                return None;
-            }
-            mac.copy_from_slice(&bytes);
-            Some(RuleFields::Mac(mac))
+                .unwrap_or_default();
+            let mac: [u8; 6] = bytes
+                .try_into()
+                .map_err(|_| format!("mac must be six colon-separated hex bytes, got {s:?}"))?;
+            RuleFields::Mac(mac)
         }
         MATCH_IPV4_SOURCE | MATCH_IPV4_DEST => {
-            let s = json.get("ip")?.as_str()?;
-            let (addr, mask) = s.split_once('/')?;
-            let ip: std::net::Ipv4Addr = addr.parse().ok()?;
-            Some(RuleFields::Ipv4 {
+            let (ip, mask) = ip_with_prefix::<std::net::Ipv4Addr>(json, 32)?;
+            RuleFields::Ipv4 {
                 ip: ip.octets(),
-                mask: mask.parse().ok()?,
-            })
+                mask,
+            }
         }
         MATCH_IPV6_SOURCE | MATCH_IPV6_DEST => {
-            let s = json.get("ip")?.as_str()?;
-            let (addr, mask) = s.split_once('/')?;
-            let ip: std::net::Ipv6Addr = addr.parse().ok()?;
-            Some(RuleFields::Ipv6 {
+            let (ip, mask) = ip_with_prefix::<std::net::Ipv6Addr>(json, 128)?;
+            RuleFields::Ipv6 {
                 ip: ip.octets(),
-                mask: mask.parse().ok()?,
-            })
+                mask,
+            }
         }
-        MATCH_IP_TOS => Some(RuleFields::IpTos {
-            mask: u(json, "mask")? as u8,
-            start: u(json, "start")? as u8,
-            end: u(json, "end")? as u8,
-        }),
-        MATCH_IP_PROTOCOL => Some(RuleFields::IpProtocol(u(json, "ipProtocol")? as u8)),
-        MATCH_ETHERTYPE => Some(RuleFields::EtherType(u(json, "etherType")? as u16)),
-        MATCH_ICMP => Some(RuleFields::Icmp {
-            icmp_type: u(json, "icmpType")? as u8,
-            icmp_code: json
-                .get("icmpCode")
-                .and_then(|v| v.as_u64())
-                .map(|v| v as u8),
-        }),
-        MATCH_IP_SOURCE_PORT_RANGE | MATCH_IP_DEST_PORT_RANGE => Some(RuleFields::PortRange {
-            start: u(json, "start")? as u16,
-            end: u(json, "end")? as u16,
-        }),
-        MATCH_CHARACTERISTICS => Some(RuleFields::Characteristics(hex_u64(json, "mask")?)),
-        MATCH_FRAME_SIZE_RANGE => Some(RuleFields::FrameSizeRange {
-            start: u(json, "start")? as u16,
-            end: u(json, "end")? as u16,
-        }),
-        MATCH_RANDOM => Some(RuleFields::RandomProbability(u(json, "probability")? as u32)),
+        MATCH_IP_TOS => RuleFields::IpTos {
+            mask: int(json, "mask", 0..=u8::MAX)?,
+            start: int(json, "start", 0..=u8::MAX)?,
+            end: int(json, "end", 0..=u8::MAX)?,
+        },
+        MATCH_IP_PROTOCOL => RuleFields::IpProtocol(int(json, "ipProtocol", 0..=u8::MAX)?),
+        MATCH_ETHERTYPE => RuleFields::EtherType(int(json, "etherType", 0..=u16::MAX)?),
+        MATCH_ICMP => RuleFields::Icmp {
+            icmp_type: int(json, "icmpType", 0..=u8::MAX)?,
+            icmp_code: opt_int(json, "icmpCode", 0..=u8::MAX)?,
+        },
+        MATCH_IP_SOURCE_PORT_RANGE | MATCH_IP_DEST_PORT_RANGE => RuleFields::PortRange {
+            start: int(json, "start", 0..=u16::MAX)?,
+            end: int(json, "end", 0..=u16::MAX)?,
+        },
+        MATCH_CHARACTERISTICS => RuleFields::Characteristics(hex(json, "mask", u64::MAX)?),
+        MATCH_FRAME_SIZE_RANGE => RuleFields::FrameSizeRange {
+            start: int(json, "start", 0..=u16::MAX)?,
+            end: int(json, "end", 0..=u16::MAX)?,
+        },
+        MATCH_RANDOM => RuleFields::RandomProbability(int(json, "probability", 0..=u32::MAX)?),
         MATCH_TAGS_DIFFERENCE
         | MATCH_TAGS_BITWISE_AND
         | MATCH_TAGS_BITWISE_OR
         | MATCH_TAGS_BITWISE_XOR
         | MATCH_TAGS_EQUAL
         | MATCH_TAG_SENDER
-        | MATCH_TAG_RECEIVER => Some(RuleFields::Tag {
-            id: u(json, "id")? as u32,
-            value: u(json, "value")? as u32,
-        }),
-        MATCH_INTEGER_RANGE => Some(RuleFields::IntegerRange {
-            start: hex_u64(json, "start")?,
-            end: hex_u64(json, "end")?,
-            idx: u(json, "idx")? as u16,
+        | MATCH_TAG_RECEIVER => RuleFields::Tag {
+            id: int(json, "id", 0..=u32::MAX)?,
+            value: int(json, "value", 0..=u32::MAX)?,
+        },
+        MATCH_INTEGER_RANGE => RuleFields::IntegerRange {
+            start: hex(json, "start", u64::MAX)?,
+            end: hex(json, "end", u64::MAX)?,
+            idx: int(json, "idx", 0..=u16::MAX)?,
             little: json
                 .get("little")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
-            bits: u(json, "bits")? as u8,
-        }),
-        _ => None,
-    }
+            // Encoded as `bits - 1` in six bits.
+            bits: int(json, "bits", 1..=64)?,
+        },
+        _ => return Ok(None),
+    };
+    Ok(Some(fields))
 }
 
 fn addr_u64_to_bytes(addr: u64) -> [u8; 5] {
@@ -640,11 +753,15 @@ fn capability_to_response(
 
 fn capability_from_response(
     cap: &CapabilityResponse,
-) -> zerotier_node::controller::rules::Capability {
-    zerotier_node::controller::rules::Capability {
+) -> Result<zerotier_node::controller::rules::Capability, String> {
+    Ok(zerotier_node::controller::rules::Capability {
         id: cap.id,
-        rules: cap.rules.iter().map(rule_from_response).collect(),
-    }
+        rules: cap
+            .rules
+            .iter()
+            .map(rule_from_response)
+            .collect::<Result<_, _>>()?,
+    })
 }
 
 fn tag_definition_to_response(
@@ -733,25 +850,25 @@ async fn delete_network(
         .storage
         .get_network(network_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?
+        .map_err(internal_error)?
         .ok_or_else(|| error_response(StatusCode::NOT_FOUND, "network not found"))?;
 
     let pools = ctrl
         .storage
         .get_ip_pools(network_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+        .map_err(internal_error)?;
 
     let routes = ctrl
         .storage
         .get_routes(network_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+        .map_err(internal_error)?;
 
     ctrl.storage
         .delete_network(network_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+        .map_err(internal_error)?;
 
     Ok(Json(network_to_response(network, &pools, &routes)))
 }
@@ -774,7 +891,7 @@ async fn list_members(
         .storage
         .list_members(network_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+        .map_err(internal_error)?;
 
     let map: HashMap<String, u8> = member_ids
         .iter()
@@ -800,7 +917,7 @@ async fn get_member(
         .storage
         .get_member(network_id, &node_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?
+        .map_err(internal_error)?
         .ok_or_else(|| error_response(StatusCode::NOT_FOUND, "member not found"))?;
 
     Ok(Json(member_to_response(&member)))
@@ -822,12 +939,19 @@ async fn update_member(
     let node_id = parse_node_id_bytes(&node_id_hex)?;
     let ctrl = controller.lock().await;
 
+    // A member belongs to a network that exists.
+    ctrl.storage
+        .get_network(network_id)
+        .await
+        .map_err(internal_error)?
+        .ok_or_else(|| error_response(StatusCode::NOT_FOUND, "network not found"))?;
+
     // Load or create member
     let is_new = ctrl
         .storage
         .get_member(network_id, &node_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?
+        .map_err(internal_error)?
         .is_none();
 
     let now_ms = std::time::SystemTime::now()
@@ -856,7 +980,7 @@ async fn update_member(
         ctrl.storage
             .get_member(network_id, &node_id)
             .await
-            .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?
+            .map_err(internal_error)?
             .unwrap()
     };
 
@@ -895,7 +1019,7 @@ async fn update_member(
     ctrl.storage
         .upsert_member(&member)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+        .map_err(internal_error)?;
 
     Ok(Json(member_to_response(&member)))
 }
@@ -916,7 +1040,7 @@ async fn delete_member(
     ctrl.storage
         .delete_member(network_id, &node_id)
         .await
-        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, &format!("{}", e)))?;
+        .map_err(internal_error)?;
 
     Ok(StatusCode::OK)
 }
@@ -953,8 +1077,213 @@ fn member_to_response(
 mod tests {
     use super::*;
     use zerotier_node::controller::rules::{
-        Rule, MATCH_ETHERTYPE, MATCH_IP_PROTOCOL, MATCH_TAGS_EQUAL,
+        Rule, MATCH_ETHERTYPE, MATCH_IP_PROTOCOL, MATCH_TAGS_EQUAL, MATCH_VLAN_ID,
     };
+
+    const CONTROLLER: [u8; 5] = [0x0a, 0x0b, 0x0c, 0x0d, 0x0e];
+
+    fn controller_state() -> Arc<AppState> {
+        use zerotier_crypto::identity::{Address, Identity, PublicKey};
+        let identity = Identity {
+            address: Address::new(CONTROLLER).unwrap(),
+            public_key: PublicKey::from_bytes(&[7u8; 64]).unwrap(),
+            secret: None,
+        };
+        let node =
+            zerotier_node::node::Node::new(identity, zerotier_protocol::world::DEFAULT_PLANET, 1)
+                .unwrap();
+        let controller = zerotier_node::controller::engine::Controller::new(
+            CONTROLLER,
+            ed25519_dalek::SigningKey::from_bytes(&[1u8; 32]),
+            crate::storage::SqliteStorage::new(":memory:").unwrap(),
+        );
+        Arc::new(AppState {
+            node: Arc::new(tokio::sync::Mutex::new(node)),
+            auth_token: String::new(),
+            controller: Some(Arc::new(tokio::sync::Mutex::new(controller))),
+            data_dir: String::new(),
+            tun_names: Default::default(),
+        })
+    }
+
+    async fn post_network(
+        state: &Arc<AppState>,
+        nwid: &str,
+        body: serde_json::Value,
+    ) -> StatusCode {
+        let body = serde_json::from_value(body).unwrap();
+        match update_network(State(state.clone()), Path(nwid.to_string()), Json(body)).await {
+            Ok(response) => response.into_response().status(),
+            Err((status, _)) => status,
+        }
+    }
+
+    async fn stored_networks(state: &Arc<AppState>) -> Vec<u64> {
+        let ctrl = state.controller.as_ref().unwrap().lock().await;
+        ctrl.storage.list_networks().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn updating_member_of_unknown_network_does_not_create_orphan() {
+        let state = controller_state();
+        let response = update_member(
+            State(state.clone()),
+            Path(("0a0b0c0d0e000001".to_string(), "a0b1c2d3e4".to_string())),
+            Json(serde_json::from_value(serde_json::json!({"authorized": true})).unwrap()),
+        )
+        .await;
+        assert_eq!(response.err().unwrap().0, StatusCode::NOT_FOUND);
+        let ctrl = state.controller.as_ref().unwrap().lock().await;
+        assert!(ctrl
+            .storage
+            .list_members(0x0a0b0c0d0e000001)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn create_requires_this_controllers_address() {
+        let state = controller_state();
+        let empty = serde_json::json!({});
+        assert_eq!(
+            post_network(&state, "ffffffffff______", empty.clone()).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            post_network(&state, "______", empty.clone()).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert!(stored_networks(&state).await.is_empty());
+
+        assert_eq!(
+            post_network(&state, "0A0B0C0D0E______", empty).await,
+            StatusCode::OK
+        );
+        let ids = stored_networks(&state).await;
+        assert_eq!(ids.len(), 1);
+        assert_eq!(ids[0] >> 24, 0x0a0b0c0d0e);
+    }
+
+    #[tokio::test]
+    async fn out_of_range_fields_are_rejected_before_anything_is_stored() {
+        let state = controller_state();
+        let create = "0a0b0c0d0e______";
+        let vlan_rule = |vlan_id: u64| {
+            serde_json::json!({ "rules": [{
+                "ruleType": MATCH_VLAN_ID, "not": false, "or": false, "value": [],
+                "fields": { "vlanId": vlan_id },
+            }] })
+        };
+        for body in [
+            serde_json::json!({ "mtu": 1279 }),
+            serde_json::json!({ "mtu": 10001 }),
+            serde_json::json!({ "mtu": 70000 }),
+            serde_json::json!({ "multicastLimit": 1u64 << 32 }),
+            vlan_rule(70000),
+        ] {
+            assert_eq!(
+                post_network(&state, create, body.clone()).await,
+                StatusCode::BAD_REQUEST,
+                "{body}"
+            );
+        }
+        assert!(stored_networks(&state).await.is_empty());
+
+        assert_eq!(
+            post_network(&state, create, serde_json::json!({ "mtu": 2800 })).await,
+            StatusCode::OK
+        );
+        let id = stored_networks(&state).await[0];
+        let nwid = format_network_id(id);
+        let before = {
+            let ctrl = state.controller.as_ref().unwrap().lock().await;
+            ctrl.storage.get_network(id).await.unwrap().unwrap()
+        };
+        let mut invalid = vlan_rule(4096);
+        invalid["name"] = serde_json::json!("must not be saved");
+        assert_eq!(
+            post_network(&state, &nwid, invalid).await,
+            StatusCode::BAD_REQUEST
+        );
+        {
+            let ctrl = state.controller.as_ref().unwrap().lock().await;
+            let after = ctrl.storage.get_network(id).await.unwrap().unwrap();
+            assert_eq!(after.name, before.name);
+            assert_eq!(after.revision, before.revision);
+            assert_eq!(after.mtu, before.mtu);
+        }
+        assert_eq!(
+            post_network(&state, &nwid, vlan_rule(4095)).await,
+            StatusCode::OK
+        );
+    }
+
+    #[test]
+    fn node_ids_wider_than_40_bits_are_rejected() {
+        assert_eq!(
+            parse_node_id_bytes("0a0b0c0d0e").unwrap(),
+            [0x0a, 0x0b, 0x0c, 0x0d, 0x0e]
+        );
+        assert!(parse_node_id_bytes("ff0a0b0c0d0e").is_err());
+    }
+
+    #[test]
+    fn rule_fields_out_of_range_are_rejected_not_truncated() {
+        use zerotier_node::controller::rules::*;
+        let cases = [
+            (
+                MATCH_VLAN_ID,
+                serde_json::json!({ "vlanId": 70000 }),
+                "vlanId",
+            ),
+            (MATCH_VLAN_ID, serde_json::json!({}), "vlanId"),
+            (
+                MATCH_VLAN_PCP,
+                serde_json::json!({ "vlanPcp": 8 }),
+                "vlanPcp",
+            ),
+            (
+                MATCH_IP_PROTOCOL,
+                serde_json::json!({ "ipProtocol": 256 }),
+                "ipProtocol",
+            ),
+            (
+                MATCH_IPV4_SOURCE,
+                serde_json::json!({ "ip": "10.0.0.0/33" }),
+                "ip",
+            ),
+            (
+                MATCH_SOURCE_ZEROTIER_ADDRESS,
+                serde_json::json!({ "zt": "10000000000" }),
+                "zt",
+            ),
+            (
+                MATCH_INTEGER_RANGE,
+                serde_json::json!({ "start": "0", "end": "1", "idx": 0, "bits": 0 }),
+                "bits",
+            ),
+        ];
+        for (rule_type, fields, key) in cases {
+            let resp = RuleResponse {
+                rule_type,
+                type_name: String::new(),
+                not: false,
+                or_flag: false,
+                value: vec![],
+                fields: Some(fields),
+            };
+            let err = rule_from_response(&resp).unwrap_err();
+            assert!(err.contains(key), "{err}");
+        }
+    }
+
+    #[test]
+    fn internal_errors_do_not_reach_the_client() {
+        let (status, Json(body)) = internal_error("no such table: networks");
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body, serde_json::json!({ "message": "internal error" }));
+    }
 
     #[test]
     fn rule_to_response_decodes_named_fields_and_keeps_raw_value() {
@@ -992,7 +1321,7 @@ mod tests {
             value: vec![0x08, 0x00],
             fields: Some(serde_json::json!({ "etherType": 0x86dd })),
         };
-        let rule = rule_from_response(&resp);
+        let rule = rule_from_response(&resp).unwrap();
         // value is non-empty, so it wins over the (mismatched) fields.
         assert_eq!(rule.value, vec![0x08, 0x00]);
     }
@@ -1007,7 +1336,7 @@ mod tests {
             value: vec![],
             fields: Some(serde_json::json!({ "id": 9, "value": 12345 })),
         };
-        let rule = rule_from_response(&resp);
+        let rule = rule_from_response(&resp).unwrap();
         assert_eq!(rule.value, vec![0, 0, 0, 9, 0, 0, 48, 57]);
     }
 
@@ -1101,7 +1430,7 @@ mod tests {
                 value: vec![],
                 fields: resp.fields.clone(),
             };
-            let round_tripped = rule_from_response(&resp_via_fields);
+            let round_tripped = rule_from_response(&resp_via_fields).unwrap();
             assert_eq!(
                 round_tripped.value, rule.value,
                 "mismatch for rule_type {rule_type:#x}"

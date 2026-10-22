@@ -277,8 +277,26 @@ impl ControllerStorage for SqliteStorage {
     async fn delete_network(&self, id: u64) -> Result<(), Self::Error> {
         let conn = self.conn.clone();
         tokio::task::spawn_blocking(move || {
-            let conn = conn.lock().unwrap();
-            conn.execute("DELETE FROM networks WHERE id = ?1", params![id as i64])?;
+            // The schema has no foreign keys, so cascade by hand, atomically:
+            // the other backends drop a network's members, pools and routes
+            // with it, and a later network with the same ID must start
+            // empty.
+            let mut conn = conn.lock().unwrap();
+            let tx = conn.transaction()?;
+            tx.execute(
+                "DELETE FROM members WHERE network_id = ?1",
+                params![id as i64],
+            )?;
+            tx.execute(
+                "DELETE FROM ip_pools WHERE network_id = ?1",
+                params![id as i64],
+            )?;
+            tx.execute(
+                "DELETE FROM routes WHERE network_id = ?1",
+                params![id as i64],
+            )?;
+            tx.execute("DELETE FROM networks WHERE id = ?1", params![id as i64])?;
+            tx.commit()?;
             Ok(())
         })
         .await?
@@ -314,8 +332,7 @@ impl ControllerStorage for SqliteStorage {
             )?;
             let result = stmt.query_row(params![network_id as i64, node_id.as_slice()], |row| {
                 let node_blob: Vec<u8> = row.get(1)?;
-                let mut nid = [0u8; 5];
-                nid.copy_from_slice(&node_blob[..5]);
+                let nid = node_id_from_blob(1, &node_blob)?;
                 let ip_json: String = row.get(3)?;
                 Ok((
                     row.get::<_, i64>(0)? as u64,
@@ -434,9 +451,7 @@ impl ControllerStorage for SqliteStorage {
             let ids = stmt
                 .query_map(params![network_id as i64], |row| {
                     let blob: Vec<u8> = row.get(0)?;
-                    let mut nid = [0u8; 5];
-                    nid.copy_from_slice(&blob[..5]);
-                    Ok(nid)
+                    node_id_from_blob(0, &blob)
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(ids)
@@ -473,13 +488,14 @@ impl ControllerStorage for SqliteStorage {
         let pools: Vec<IpPool> = pools.to_vec();
         let conn = self.conn.clone();
         tokio::task::spawn_blocking(move || {
-            let conn = conn.lock().unwrap();
-            conn.execute(
+            let mut conn = conn.lock().unwrap();
+            let tx = conn.transaction()?;
+            tx.execute(
                 "DELETE FROM ip_pools WHERE network_id = ?1",
                 params![network_id as i64],
             )?;
             for pool in &pools {
-                conn.execute(
+                tx.execute(
                     "INSERT INTO ip_pools (network_id, range_start, range_end) \
                      VALUES (?1, ?2, ?3)",
                     params![
@@ -489,6 +505,7 @@ impl ControllerStorage for SqliteStorage {
                     ],
                 )?;
             }
+            tx.commit()?;
             Ok(())
         })
         .await?
@@ -557,6 +574,21 @@ impl ControllerStorage for SqliteStorage {
     }
 }
 
+/// Decode a stored 5-byte node ID, reporting a malformed row as a query
+/// error instead of panicking (which would poison the connection mutex).
+fn node_id_from_blob(column: usize, blob: &[u8]) -> rusqlite::Result<[u8; 5]> {
+    <[u8; 5]>::try_from(blob).map_err(|_| {
+        rusqlite::Error::FromSqlConversionFailure(
+            column,
+            rusqlite::types::Type::Blob,
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("node_id blob has {} bytes, expected 5", blob.len()),
+            )),
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,6 +633,85 @@ mod tests {
         assert!(loaded.no_auto_assign_ips);
         assert_eq!(loaded.capabilities, vec![7]);
         assert_eq!(loaded.tags, vec![Tag { id: 1, value: 42 }]);
+    }
+
+    #[tokio::test]
+    async fn delete_network_removes_members_pools_and_routes() {
+        let storage = SqliteStorage::new(":memory:").unwrap();
+        let member = test_member(1);
+        storage.upsert_member(&member).await.unwrap();
+        storage
+            .set_ip_pools(
+                1,
+                &[IpPool {
+                    range_start: [10, 0, 0, 1],
+                    range_end: [10, 0, 0, 254],
+                }],
+            )
+            .await
+            .unwrap();
+        storage
+            .set_routes(
+                1,
+                &[ManagedRoute {
+                    target: "10.0.0.0/24".to_string(),
+                    via: None,
+                }],
+            )
+            .await
+            .unwrap();
+
+        storage.delete_network(1).await.unwrap();
+
+        assert!(storage.list_members(1).await.unwrap().is_empty());
+        assert!(storage.get_ip_pools(1).await.unwrap().is_empty());
+        assert!(storage.get_routes(1).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn malformed_member_id_returns_error_without_poisoning_connection() {
+        let storage = SqliteStorage::new(":memory:").unwrap();
+        storage.upsert_member(&test_member(1)).await.unwrap();
+        storage
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE members SET node_id = x'0102' WHERE network_id = 1",
+                [],
+            )
+            .unwrap();
+        assert!(matches!(
+            storage.list_members(1).await,
+            Err(SqliteStorageError::Sqlite(_))
+        ));
+        storage.delete_network(1).await.unwrap();
+        assert!(storage.list_members(1).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn replacing_ip_pools_rolls_back_on_duplicate_insert() {
+        let storage = SqliteStorage::new(":memory:").unwrap();
+        let original = IpPool {
+            range_start: [10, 0, 0, 1],
+            range_end: [10, 0, 0, 10],
+        };
+        storage
+            .set_ip_pools(1, std::slice::from_ref(&original))
+            .await
+            .unwrap();
+        let replacement = IpPool {
+            range_start: [10, 0, 1, 1],
+            range_end: [10, 0, 1, 10],
+        };
+        assert!(storage
+            .set_ip_pools(1, &[replacement.clone(), replacement])
+            .await
+            .is_err());
+        let pools = storage.get_ip_pools(1).await.unwrap();
+        assert_eq!(pools.len(), 1);
+        assert_eq!(pools[0].range_start, original.range_start);
+        assert_eq!(pools[0].range_end, original.range_end);
     }
 
     #[tokio::test]
