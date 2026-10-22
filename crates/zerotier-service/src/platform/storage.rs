@@ -263,17 +263,29 @@ mod tests {
         );
         assert_eq!(std::fs::read(&stale).unwrap(), b"new");
 
-        // Non-secret files keep the default mode.
+        // Non-secret files keep the caller's default mode, including a
+        // restrictive umask (private CI uses 077). Do not change the process
+        // umask in a parallel test: compare a normal file created alongside it.
+        let reference = dir.join("normal-file");
+        std::fs::write(&reference, b"reference").unwrap();
+        let default_mode = std::fs::metadata(&reference).unwrap().permissions().mode();
         storage.store("identity.public", b"pub").await.unwrap();
         let mode = std::fs::metadata(dir.join("identity.public"))
             .unwrap()
             .permissions()
             .mode();
-        assert_ne!(
-            mode & 0o044,
-            0,
-            "public file should stay readable, got {mode:o}"
+        assert_eq!(mode & 0o777, default_mode & 0o777);
+        let public = dir.join("identity.public");
+        std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o644)).unwrap();
+        storage
+            .store("identity.public", b"new public")
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::metadata(&public).unwrap().permissions().mode() & 0o777,
+            0o644
         );
+        assert_eq!(std::fs::read(&public).unwrap(), b"new public");
 
         std::fs::remove_dir_all(dir).unwrap();
     }
