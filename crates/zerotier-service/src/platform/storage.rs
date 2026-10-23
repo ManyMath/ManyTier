@@ -154,8 +154,14 @@ impl Storage for NativeStorage {
     }
 
     async fn list_keys(&self, prefix: &str) -> Result<Vec<String>, Self::Error> {
-        let mut keys = Vec::new();
-        collect_keys(&self.base_dir, &self.base_dir, &mut keys)?;
+        // The walk is synchronous; keep it off the async workers.
+        let root = self.base_dir.clone();
+        let mut keys = tokio::task::spawn_blocking(move || {
+            let mut keys = Vec::new();
+            collect_keys(&root, &root, &mut keys).map(|()| keys)
+        })
+        .await
+        .map_err(std::io::Error::other)??;
         keys.retain(|key| key.starts_with(prefix));
         keys.sort();
         Ok(keys)

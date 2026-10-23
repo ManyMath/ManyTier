@@ -13,6 +13,7 @@ use axum::{
 };
 use serde::Serialize;
 use std::sync::Arc;
+use zerotier_node::node::Node;
 use zerotier_protocol::world::{World, WorldType};
 
 use super::AppState;
@@ -68,22 +69,36 @@ pub async fn orbit_moon(
     Path(id): Path<String>,
 ) -> Result<Json<MoonResponse>, StatusCode> {
     let moon_id = u64::from_str_radix(&id, 16).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let orbiting = |node: &Node| {
+        node.topology
+            .moons
+            .iter()
+            .find(|m| m.id == moon_id)
+            .map(world_to_response)
+    };
 
-    let mut node = state.node.lock().await;
-    if let Some(existing) = node.topology.moons.iter().find(|m| m.id == moon_id) {
-        // Idempotent: already orbiting.
-        return Ok(Json(world_to_response(existing)));
+    // Idempotent: already orbiting.
+    if let Some(existing) = orbiting(&*state.node.lock().await) {
+        return Ok(Json(existing));
     }
 
+    // Read the file without holding the node lock.
     let path = std::path::PathBuf::from(&state.data_dir)
         .join("moons.d")
         .join(format!("{:016x}.moon", moon_id));
-    let bytes = std::fs::read(&path).map_err(|_| StatusCode::NOT_FOUND)?;
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|_| StatusCode::NOT_FOUND)?;
     let world = World::deserialize(&bytes).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     if world.world_type != WorldType::Moon || world.id != moon_id {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
 
+    let mut node = state.node.lock().await;
+    // A concurrent orbit may have loaded it while the file was read.
+    if let Some(existing) = orbiting(&node) {
+        return Ok(Json(existing));
+    }
     let response = world_to_response(&world);
     node.topology
         .load_moon(world)

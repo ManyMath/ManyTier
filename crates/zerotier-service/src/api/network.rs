@@ -110,7 +110,7 @@ pub async fn join_network(
     let membership =
         zerotier_node::network::NetworkMembership::new(network_id, DEFAULT_NETWORK_MTU);
     node.join_network(membership);
-    remember_network(&state.data_dir, network_id);
+    remember_network(&state.data_dir, network_id).await;
 
     let mac = zerotier_node::ethernet::derive_mac(&our_addr, network_id);
 
@@ -133,7 +133,7 @@ pub async fn leave_network(
     let network_id = u64::from_str_radix(&id, 16).map_err(|_| StatusCode::BAD_REQUEST)?;
     let mut node = state.node.lock().await;
     node.networks.retain(|n| n.network_id != network_id);
-    forget_network(&state.data_dir, network_id);
+    forget_network(&state.data_dir, network_id).await;
     Ok(StatusCode::OK)
 }
 
@@ -154,10 +154,14 @@ fn network_marker_path(data_dir: &str, network_id: u64) -> std::path::PathBuf {
 /// Record `network_id` in `networks.d` so the service re-joins it after a
 /// restart. Failure is logged, not returned: the in-memory join succeeded and
 /// the node keeps working until the next restart.
-fn remember_network(data_dir: &str, network_id: u64) {
+async fn remember_network(data_dir: &str, network_id: u64) {
     let dir = networks_dir(data_dir);
     let path = network_marker_path(data_dir, network_id);
-    if let Err(error) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, b"")) {
+    let written = match tokio::fs::create_dir_all(&dir).await {
+        Ok(()) => tokio::fs::write(&path, b"").await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = written {
         tracing::warn!(
             network_id = %format!("{:016x}", network_id),
             path = %path.display(),
@@ -167,9 +171,9 @@ fn remember_network(data_dir: &str, network_id: u64) {
     }
 }
 
-fn forget_network(data_dir: &str, network_id: u64) {
+async fn forget_network(data_dir: &str, network_id: u64) {
     let path = network_marker_path(data_dir, network_id);
-    match std::fs::remove_file(&path) {
+    match tokio::fs::remove_file(&path).await {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => tracing::warn!(
@@ -294,8 +298,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn join_markers_round_trip_through_networks_d() {
+    #[tokio::test]
+    async fn join_markers_round_trip_through_networks_d() {
         let dir = std::env::temp_dir().join(format!(
             "manytier-networks-d-{}-{}",
             std::process::id(),
@@ -307,9 +311,9 @@ mod tests {
         let data_dir = dir.to_str().unwrap().to_string();
         assert!(remembered_networks(&data_dir).is_empty());
 
-        remember_network(&data_dir, 0x2105b78c5f78ff8e);
-        remember_network(&data_dir, 0x1111111111111111);
-        remember_network(&data_dir, 0x2105b78c5f78ff8e);
+        remember_network(&data_dir, 0x2105b78c5f78ff8e).await;
+        remember_network(&data_dir, 0x1111111111111111).await;
+        remember_network(&data_dir, 0x2105b78c5f78ff8e).await;
         std::fs::write(dir.join("networks.d").join("junk.txt"), b"x").unwrap();
         std::fs::write(dir.join("networks.d").join("abc.conf"), b"x").unwrap();
         assert_eq!(
@@ -317,8 +321,8 @@ mod tests {
             vec![0x1111111111111111, 0x2105b78c5f78ff8e]
         );
 
-        forget_network(&data_dir, 0x1111111111111111);
-        forget_network(&data_dir, 0x1111111111111111);
+        forget_network(&data_dir, 0x1111111111111111).await;
+        forget_network(&data_dir, 0x1111111111111111).await;
         assert_eq!(remembered_networks(&data_dir), vec![0x2105b78c5f78ff8e]);
 
         std::fs::remove_dir_all(&dir).unwrap();

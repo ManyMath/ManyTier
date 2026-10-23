@@ -27,10 +27,12 @@ fn is_advertisable(ip: IpAddr) -> bool {
     }
 }
 
-/// Reachable endpoints on `port`, sorted and deduplicated.
-pub fn local_udp_endpoints(port: u16) -> Vec<SocketAddr> {
+/// Reachable endpoints on `port`, sorted and deduplicated. IPv6 addresses
+/// are left out when the UDP socket cannot receive on them.
+pub fn local_udp_endpoints(port: u16, ipv6: bool) -> Vec<SocketAddr> {
     let mut endpoints: Vec<SocketAddr> = local_addresses()
         .into_iter()
+        .filter(|(_, ip)| ipv6 || ip.is_ipv4())
         .filter(|(name, ip)| !is_tunnel_interface(name) && is_advertisable(*ip))
         .map(|(_, ip)| SocketAddr::new(ip, port))
         .collect();
@@ -120,9 +122,16 @@ mod tests {
 
     #[test]
     fn endpoints_carry_the_port_and_never_loopback() {
-        for endpoint in local_udp_endpoints(9993) {
+        for endpoint in local_udp_endpoints(9993, true) {
             assert_eq!(endpoint.port(), 9993);
             assert!(!endpoint.ip().is_loopback(), "{endpoint}");
+        }
+    }
+
+    #[test]
+    fn ipv4_only_socket_advertises_no_ipv6_endpoints() {
+        for endpoint in local_udp_endpoints(9993, false) {
+            assert!(endpoint.is_ipv4(), "{endpoint}");
         }
     }
 }

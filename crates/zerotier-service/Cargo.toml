@@ -29,6 +29,7 @@ anyhow = { workspace = true }
 axum = { workspace = true }
 tower-http = { workspace = true }
 lz4_flex = { workspace = true }
+socket2 = { workspace = true }
 
 # TUN backends are platform specific: Linux goes through /dev/net/tun via
 # tun2; macOS talks to the utun kernel control directly with libc. libc is

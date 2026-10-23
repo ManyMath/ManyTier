@@ -186,11 +186,12 @@ pub async fn run_service(config: ServiceConfig) -> anyhow::Result<()> {
     };
 
     // 6. Bind UDP transport
-    let bind_addr: std::net::SocketAddr = format!("0.0.0.0:{}", config.udp_port).parse()?;
-    let transport = NativeTransport::bind(bind_addr)
+    let transport = NativeTransport::bind_any(config.udp_port)
         .await
         .map_err(|e| anyhow::anyhow!("failed to bind UDP on port {}: {}", config.udp_port, e))?;
-    tracing::info!(udp_bind = %bind_addr, "UDP transport bound");
+    // Advertise the port actually bound: `--udp-port 0` picks one at bind.
+    let udp_bound = transport.local_addr()?;
+    tracing::info!(udp_bind = %udp_bound, "UDP transport bound");
 
     // 7. Start API server in background task
     // Interface name per network, reported as `portDeviceName`.
@@ -228,9 +229,9 @@ pub async fn run_service(config: ServiceConfig) -> anyhow::Result<()> {
     let mut buf = [0u8; 4096];
     let mut tick_interval =
         tokio::time::interval(std::time::Duration::from_millis(ZT_PING_CHECK_INTERVAL));
-    // TUN devices per network, created lazily on NetworkConfigured.
-    // Arc-wrapped so read tasks can share the device with the main loop.
-    let mut tun_devices: HashMap<u64, Arc<NativeTun>> = HashMap::new();
+    // TUN devices per network, created lazily on NetworkConfigured and
+    // torn down once the network is left.
+    let mut tun_devices: HashMap<u64, TunHandle> = HashMap::new();
     // Outbound packets waiting for a peer path (see `PendingFrame`).
     let mut pending_frames: VecDeque<PendingFrame> = VecDeque::new();
     let mut pending_retry_interval =
@@ -245,8 +246,9 @@ pub async fn run_service(config: ServiceConfig) -> anyhow::Result<()> {
     // Channel for TUN reads: avoids borrow checker issues with select!
     let (tun_tx, mut tun_rx) = tokio::sync::mpsc::channel::<(u64, Vec<u8>)>(64);
 
-    // Graceful shutdown signal
-    let shutdown = tokio::signal::ctrl_c();
+    // Graceful shutdown on SIGINT or SIGTERM (systemd and `docker stop`
+    // send SIGTERM; as PID 1 in a container it is ignored unless handled).
+    let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
 
     loop {
@@ -331,11 +333,15 @@ pub async fn run_service(config: ServiceConfig) -> anyhow::Result<()> {
                 let mut node_guard = node.lock().await;
                 // Refresh advertised endpoints.
                 node_guard.set_local_addresses(crate::platform::netif::local_udp_endpoints(
-                    config.udp_port,
+                    udp_bound.port(),
+                    transport.supports_ipv6(),
                 ));
                 let actions = node_guard.tick(now);
                 let whois_actions = drain_whois_actions(&mut node_guard, &actions, now);
+                let joined: BTreeSet<u64> =
+                    node_guard.networks.iter().map(|net| net.network_id).collect();
                 drop(node_guard);
+                retire_left_networks(&mut tun_devices, &joined, &tun_names);
                 execute_actions(&transport, &actions, udp_dump_dir.as_deref(), now).await;
                 execute_actions(&transport, &whois_actions, udp_dump_dir.as_deref(), now).await;
                 handle_tun_actions(&actions, &mut tun_devices, &tun_tx, local_zt_address, &tun_names).await;
@@ -456,6 +462,30 @@ pub async fn run_service(config: ServiceConfig) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// Resolves when SIGINT (Ctrl-C) or, on Unix, SIGTERM arrives.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut terminate =
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(signal) => signal,
+                Err(error) => {
+                    tracing::warn!(error = %error, "failed to install SIGTERM handler");
+                    let _ = tokio::signal::ctrl_c().await;
+                    return;
+                }
+            };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = terminate.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 fn storage_scope_and_key(path: &str) -> anyhow::Result<(PathBuf, String)> {
@@ -926,13 +956,55 @@ async fn retry_pending_frames(
     execute_actions(transport, &whois_actions, udp_dump_dir, now).await;
 }
 
+/// A network's TUN device and the task reading from it.
+struct TunHandle {
+    device: Arc<NativeTun>,
+    reader: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for TunHandle {
+    fn drop(&mut self) {
+        // Also retire readers when the service exits, not only on leave.
+        self.reader.abort();
+    }
+}
+
+/// Drop the devices of networks that are no longer joined: stopping the
+/// reader releases the last reference, which closes the interface and with
+/// it the addresses and routes configured on it. A re-join then gets a
+/// fresh device configured from the new config.
+fn retire_left_networks(
+    tun_devices: &mut HashMap<u64, TunHandle>,
+    joined: &BTreeSet<u64>,
+    tun_names: &std::sync::Mutex<HashMap<u64, String>>,
+) {
+    let left: Vec<u64> = tun_devices
+        .keys()
+        .copied()
+        .filter(|network_id| !joined.contains(network_id))
+        .collect();
+    for network_id in left {
+        if let Some(handle) = tun_devices.remove(&network_id) {
+            handle.reader.abort();
+            tracing::info!(
+                network_id = %format!("{network_id:016x}"),
+                tun_name = %handle.device.name(),
+                "removed TUN device of left network"
+            );
+        }
+        if let Ok(mut names) = tun_names.lock() {
+            names.remove(&network_id);
+        }
+    }
+}
+
 /// Handle TUN-related actions: write frames, create devices on config.
 ///
 /// When a new TUN device is created, spawns a read task that sends frames
 /// over the provided channel for the main loop to process.
 async fn handle_tun_actions(
     actions: &[NodeAction],
-    tun_devices: &mut HashMap<u64, Arc<NativeTun>>,
+    tun_devices: &mut HashMap<u64, TunHandle>,
     tun_tx: &tokio::sync::mpsc::Sender<(u64, Vec<u8>)>,
     local_zt_address: [u8; 5],
     tun_names: &std::sync::Mutex<HashMap<u64, String>>,
@@ -945,7 +1017,12 @@ async fn handle_tun_actions(
                 payload,
                 ..
             } => {
-                if let Some(tun) = tun_devices.get(network_id) {
+                // The device is layer 3: ARP and other non-IP frames from
+                // layer-2 peers have no meaning on it.
+                if !is_ip_ethertype(*ethertype) {
+                    continue;
+                }
+                if let Some(tun) = tun_devices.get(network_id).map(|handle| &handle.device) {
                     tracing::info!(
                         network_id = %format!("{network_id:016x}"),
                         ethertype = %format!("0x{ethertype:04x}"),
@@ -964,7 +1041,10 @@ async fn handle_tun_actions(
                 payload,
                 ..
             } => {
-                if let Some(tun) = tun_devices.get(network_id) {
+                if !is_ip_ethertype(*ethertype) {
+                    continue;
+                }
+                if let Some(tun) = tun_devices.get(network_id).map(|handle| &handle.device) {
                     tracing::info!(
                         network_id = %format!("{network_id:016x}"),
                         ethertype = %format!("0x{ethertype:04x}"),
@@ -984,7 +1064,7 @@ async fn handle_tun_actions(
                 // Create TUN device if not already exists for this network
                 if !tun_devices.contains_key(network_id) {
                     let tun_name = tun_name_for_network(*network_id, local_zt_address);
-                    let mtu = network_mtu_from_dict_data(dict_data).unwrap_or(2800);
+                    let mtu = clamp_network_mtu(network_mtu_from_dict_data(dict_data));
                     match NativeTun::create(&tun_name, mtu).await {
                         Ok(tun) => {
                             tracing::info!(
@@ -995,16 +1075,20 @@ async fn handle_tun_actions(
                             );
                             configure_tun_from_dict_data(&tun, *network_id, dict_data).await;
                             let tun = Arc::new(tun);
-                            tun_devices.insert(*network_id, Arc::clone(&tun));
                             if let Ok(mut names) = tun_names.lock() {
                                 names.insert(*network_id, tun.name().to_string());
                             }
 
-                            // Spawn a read task for this TUN device
+                            // Spawn a read task for this TUN device. The
+                            // buffer must hold a full MTU-sized packet (plus
+                            // the utun family header on macOS) or the kernel
+                            // truncates the read.
                             let nwid = *network_id;
                             let tx = tun_tx.clone();
-                            tokio::spawn(async move {
-                                let mut buf = [0u8; 4096];
+                            let read_len = tun.mtu().max(ZT_MIN_MTU) + 4;
+                            let device = Arc::clone(&tun);
+                            let reader = tokio::spawn(async move {
+                                let mut buf = vec![0u8; read_len];
                                 loop {
                                     match tun.read(&mut buf).await {
                                         Ok(n) if n > 0 => {
@@ -1021,6 +1105,7 @@ async fn handle_tun_actions(
                                     }
                                 }
                             });
+                            tun_devices.insert(*network_id, TunHandle { device, reader });
                         }
                         Err(e) => {
                             tracing::error!(
@@ -1035,6 +1120,22 @@ async fn handle_tun_actions(
             _ => {}
         }
     }
+}
+
+fn is_ip_ethertype(ethertype: u16) -> bool {
+    ethertype == 0x0800 || ethertype == 0x86DD
+}
+
+/// Smallest MTU a network may ask for (IPv6 minimum link MTU).
+const ZT_MIN_MTU: usize = 1280;
+/// Largest MTU a network may ask for (ZeroTierOne `ZT_MAX_MTU`).
+const ZT_MAX_MTU: usize = 10_000;
+/// MTU used when the controller does not say.
+const ZT_DEFAULT_MTU: usize = 2800;
+
+/// Clamp a controller-supplied MTU into the range the data plane supports.
+fn clamp_network_mtu(mtu: Option<usize>) -> usize {
+    mtu.unwrap_or(ZT_DEFAULT_MTU).clamp(ZT_MIN_MTU, ZT_MAX_MTU)
 }
 
 fn network_mtu_from_dict_data(dict_data: &[u8]) -> Option<usize> {
@@ -1337,6 +1438,23 @@ mod tests {
             pending.back().map(|f| f.queued_at_ms),
             Some((PENDING_FRAME_LIMIT + 2) as u64)
         );
+    }
+
+    #[test]
+    fn network_mtu_is_clamped_to_the_supported_range() {
+        use super::clamp_network_mtu;
+        assert_eq!(clamp_network_mtu(None), 2800);
+        assert_eq!(clamp_network_mtu(Some(1500)), 1500);
+        assert_eq!(clamp_network_mtu(Some(100)), 1280);
+        assert_eq!(clamp_network_mtu(Some(70_000)), 10_000);
+    }
+
+    #[test]
+    fn only_ip_frames_are_written_to_the_tun() {
+        use super::is_ip_ethertype;
+        assert!(is_ip_ethertype(0x0800));
+        assert!(is_ip_ethertype(0x86DD));
+        assert!(!is_ip_ethertype(0x0806));
     }
 
     #[test]

@@ -84,6 +84,13 @@ impl TunDevice for NativeTun {
         let device = control
             .as_mut()
             .ok_or_else(|| std::io::Error::other("cannot configure TUN after I/O has started"))?;
+        let max_prefix = if addr.is_ipv4() { 32 } else { 128 };
+        if prefix_len > max_prefix {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("prefix length {prefix_len} is invalid for {addr}"),
+            ));
+        }
         device.as_mut().set_address(addr)?;
 
         if addr.is_ipv4() {
