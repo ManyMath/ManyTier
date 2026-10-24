@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -536,6 +537,19 @@ void main() {
         () => client.controllerMember('8056c2e21c000001', 'nothex'),
         throwsArgumentError,
       );
+    });
+
+    testWidgets('a hung daemon request becomes unreachable', (tester) async {
+      final pending = Completer<http.Response>();
+      final client = clientWith(MockClient((_) => pending.future));
+      final result = expectLater(
+        client.status(),
+        throwsA(isA<ServiceUnreachable>()),
+      );
+      await tester.pump();
+      await tester.pump(HttpManyTierClient.requestTimeout);
+      await result;
+      client.close();
     });
 
     test('401 maps to Unauthorized', () async {

@@ -6,6 +6,36 @@ import 'package:manytier_app/src/embedded/embedded_node.dart';
 import 'package:manytier_app/src/embedded/embedded_node_host.dart';
 
 void main() {
+  test('one failed UDP send does not discard later actions', () async {
+    final driver = _HostTestDriver()
+      ..bootstrapActions = <EmbeddedNodeAction>[
+        EmbeddedNodeAction(
+          kind: EmbeddedNodeActionKind.sendTo,
+          socketAddress: EmbeddedSocketAddress.ipv4(203, 0, 113, 10, 9993),
+          data: const <int>[1],
+        ),
+        EmbeddedNodeAction(
+          kind: EmbeddedNodeActionKind.sendTo,
+          socketAddress: EmbeddedSocketAddress.ipv4(203, 0, 113, 11, 9993),
+          data: const <int>[2],
+        ),
+      ];
+    final endpoint = _FakeDatagramEndpoint()..failNextSend = true;
+    final host = EmbeddedNodeHost(
+      session: EmbeddedNodeSession(driver),
+      endpoint: endpoint,
+      clock: () => 1000,
+      tickInterval: Duration.zero,
+    );
+    addTearDown(host.close);
+    final errors = <Object>[];
+    host.actions.listen((_) {}, onError: (Object error) => errors.add(error));
+    await host.start();
+    await Future<void>.delayed(Duration.zero);
+    expect(errors, hasLength(1));
+    expect(endpoint.sent.single.data, <int>[2]);
+  });
+
   test('start bootstraps and sends UDP actions', () async {
     final driver = _HostTestDriver()
       ..bootstrapActions = <EmbeddedNodeAction>[
@@ -336,6 +366,7 @@ class _FakeDatagramEndpoint implements EmbeddedDatagramEndpoint {
       StreamController<EmbeddedDatagram>.broadcast();
   final List<_SentDatagram> sent = <_SentDatagram>[];
   int closeCalls = 0;
+  bool failNextSend = false;
 
   @override
   Stream<EmbeddedDatagram> get datagrams => _controller.stream;
@@ -346,6 +377,10 @@ class _FakeDatagramEndpoint implements EmbeddedDatagramEndpoint {
 
   @override
   Future<void> send(Uint8List data, EmbeddedSocketAddress address) async {
+    if (failNextSend) {
+      failNextSend = false;
+      throw StateError('injected send failure');
+    }
     sent.add(_SentDatagram(Uint8List.fromList(data), address));
   }
 

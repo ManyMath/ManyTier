@@ -74,36 +74,63 @@ class IoManyTierServiceStarter implements ManyTierServiceStarter {
   }
 
   Future<String> _resolveExecutable() async {
-    final String? configured = _configuredExecutable;
-    if (configured != null) {
-      final String? configuredOnPath = _findOnPath(configured);
-      if (configuredOnPath != null) return configuredOnPath;
-      return File(configured).absolute.path;
-    }
-    final String? path = _findOnPath('manytier');
+    final String? path = findManyTierExecutable(_environment);
     if (path != null) return path;
     throw const ServiceStartUnavailable(
       'Could not find the manytier binary. Set MANYTIER_BINARY or add it to PATH.',
     );
   }
+}
 
-  String? _findOnPath(String executable) {
-    final String? path = _environment['PATH'];
-    if (path == null || path.isEmpty) return null;
-    final String separator = Platform.isWindows ? ';' : ':';
-    final List<String> extensions = Platform.isWindows
-        ? (_environment['PATHEXT'] ?? '.EXE;.BAT;.CMD')
-              .split(';')
-              .where((String extension) => extension.isNotEmpty)
-              .toList()
-        : <String>[''];
-    for (final String dir in path.split(separator)) {
-      if (dir.isEmpty) continue;
-      for (final String extension in extensions) {
-        final File candidate = File('$dir/$executable$extension');
-        if (candidate.existsSync()) return candidate.path;
-      }
-    }
-    return null;
+/// Locates the `manytier` binary: `MANYTIER_BINARY` first, then `PATH`, then
+/// the usual install directories.
+///
+/// An app launched from Finder or the Dock inherits launchd's minimal PATH
+/// (/usr/bin:/bin:/usr/sbin:/sbin), which misses Homebrew and cargo installs.
+String? findManyTierExecutable(Map<String, String> environment) {
+  final String? configured = environment['MANYTIER_BINARY']?.trim();
+  if (configured != null && configured.isNotEmpty) {
+    return _findIn(_pathDirectories(environment), configured, environment) ??
+        File(configured).absolute.path;
   }
+  final String? home = environment['HOME'] ?? environment['USERPROFILE'];
+  return _findIn(
+    <String>[
+      ..._pathDirectories(environment),
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      if (home != null && home.isNotEmpty) '$home/.cargo/bin',
+    ],
+    'manytier',
+    environment,
+  );
+}
+
+List<String> _pathDirectories(Map<String, String> environment) {
+  final String? path = environment['PATH'];
+  if (path == null || path.isEmpty) return const <String>[];
+  return path
+      .split(Platform.isWindows ? ';' : ':')
+      .where((String dir) => dir.isNotEmpty)
+      .toList();
+}
+
+String? _findIn(
+  List<String> directories,
+  String executable,
+  Map<String, String> environment,
+) {
+  final List<String> extensions = Platform.isWindows
+      ? (environment['PATHEXT'] ?? '.EXE;.BAT;.CMD')
+            .split(';')
+            .where((String extension) => extension.isNotEmpty)
+            .toList()
+      : <String>[''];
+  for (final String dir in directories) {
+    for (final String extension in extensions) {
+      final File candidate = File('$dir/$executable$extension');
+      if (candidate.existsSync()) return candidate.path;
+    }
+  }
+  return null;
 }

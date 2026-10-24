@@ -91,6 +91,56 @@ void main() {
     await packet;
   });
 
+  test('a support probe leaves the live factory handler in place', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'createVirtualNetwork') return 'native-1';
+          if (call.method == 'virtualNetworkSupport') return true;
+          return null;
+        });
+    final live = MethodChannelEmbeddedVirtualNetworkFactory(channel: channel);
+    addTearDown(live.dispose);
+    final interface = await live.create(_config());
+    final packet = expectLater(interface.packets, emits(<int>[0x45, 0, 0, 20]));
+
+    final probe = MethodChannelEmbeddedVirtualNetworkFactory(channel: channel);
+    expect((await probe.checkSupport()).isSupported, isTrue);
+    await probe.dispose();
+
+    await _sendFromNative(
+      channel,
+      MethodCall('virtualPacket', <String, Object?>{
+        'interfaceId': 'native-1',
+        'packet': Uint8List.fromList(<int>[0x45, 0, 0, 20]),
+      }),
+    );
+
+    await packet;
+  });
+
+  test('checkSupport neither installs a handler nor probes twice', () async {
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return true;
+        });
+    final factory = MethodChannelEmbeddedVirtualNetworkFactory(
+      channel: channel,
+    );
+    addTearDown(factory.dispose);
+
+    await factory.checkSupport();
+    await factory.checkSupport();
+
+    expect(calls, hasLength(1));
+    final reply = await _sendFromNative(
+      channel,
+      const MethodCall('virtualPacket', <String, Object?>{}),
+    );
+    expect(reply, isNull);
+  });
+
   test('checkSupport reports native capability responses', () async {
     final calls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -254,6 +304,15 @@ EmbeddedVirtualNetworkConfig _config() {
       ],
     ),
   );
+}
+
+Future<ByteData?> _sendFromNative(MethodChannel channel, MethodCall call) {
+  return TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(call),
+        null,
+      );
 }
 
 Map<Object?, Object?> _args(MethodCall call) => _map(call.arguments);

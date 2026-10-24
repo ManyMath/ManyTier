@@ -174,14 +174,24 @@ void main() {
         EmbeddedNodeAction(
           kind: EmbeddedNodeActionKind.localReply,
           networkId: 7,
-          ethertype: 0x0806,
+          ethertype: 0x86dd,
           data: const <int>[0xaa, 0xbb],
+        ),
+      );
+      // A layer-2 reply (ARP) has no place on the IP tunnel and is dropped.
+      await coordinator.handleAction(
+        EmbeddedNodeAction(
+          kind: EmbeddedNodeActionKind.localReply,
+          networkId: 7,
+          ethertype: 0x0806,
+          data: const <int>[0xcc, 0xdd],
         ),
       );
       await coordinator.handleAction(
         EmbeddedNodeAction(
           kind: EmbeddedNodeActionKind.frameReceived,
           networkId: 8,
+          ethertype: 0x0800,
           data: const <int>[9, 9],
         ),
       );

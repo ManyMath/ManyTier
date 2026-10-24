@@ -38,16 +38,20 @@ class MethodChannelEmbeddedVirtualNetworkFactory
     MethodChannel? channel,
     this.supported = true,
     this.unsupportedReason,
-  }) : _channel = channel ?? defaultChannel {
-    _channel.setMethodCallHandler(handleNativeMethodCall);
-  }
+  }) : _channel = channel ?? defaultChannel;
 
   static const MethodChannel defaultChannel = MethodChannel(
     'com.manytier.native/virtual_networks',
   );
 
+  // A channel has one Dart handler. Track which factory installed it so a
+  // short-lived instance (a support probe) cannot clear a live one's.
+  static final Map<String, MethodChannelEmbeddedVirtualNetworkFactory>
+  _handlerOwners = <String, MethodChannelEmbeddedVirtualNetworkFactory>{};
+
   final MethodChannel _channel;
   final bool supported;
+  Future<EmbeddedVirtualNetworkSupport>? _support;
 
   @override
   final String? unsupportedReason;
@@ -58,7 +62,12 @@ class MethodChannelEmbeddedVirtualNetworkFactory
   @override
   bool get isSupported => supported;
 
-  Future<EmbeddedVirtualNetworkSupport> checkSupport() async {
+  /// Probes the native side once per instance; later calls reuse the result.
+  Future<EmbeddedVirtualNetworkSupport> checkSupport() {
+    return _support ??= _probeSupport();
+  }
+
+  Future<EmbeddedVirtualNetworkSupport> _probeSupport() async {
     if (!supported) {
       return EmbeddedVirtualNetworkSupport(
         isSupported: false,
@@ -100,6 +109,7 @@ class MethodChannelEmbeddedVirtualNetworkFactory
         unsupportedReason ?? 'Native virtual network devices are unavailable.',
       );
     }
+    _claimHandler();
     final result = await _invokeCreate(config);
     final interface = _MethodChannelEmbeddedVirtualNetworkInterface(
       channel: _channel,
@@ -123,7 +133,10 @@ class MethodChannelEmbeddedVirtualNetworkFactory
 
   @override
   Future<void> dispose() async {
-    _channel.setMethodCallHandler(null);
+    if (identical(_handlerOwners[_channel.name], this)) {
+      _handlerOwners.remove(_channel.name);
+      _channel.setMethodCallHandler(null);
+    }
     final interfaces = List<_MethodChannelEmbeddedVirtualNetworkInterface>.from(
       _interfaces.values,
     );
@@ -131,6 +144,11 @@ class MethodChannelEmbeddedVirtualNetworkFactory
     for (final interface in interfaces) {
       await interface.close();
     }
+  }
+
+  void _claimHandler() {
+    _handlerOwners[_channel.name] = this;
+    _channel.setMethodCallHandler(handleNativeMethodCall);
   }
 
   Future<_CreateVirtualNetworkResult> _invokeCreate(

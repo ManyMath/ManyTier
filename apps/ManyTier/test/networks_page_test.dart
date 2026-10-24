@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -233,7 +235,10 @@ void main() {
       await _useTallSurface(tester);
       await _settle(tester);
 
-      expect(find.textContaining('only start and stop a local daemon'), findsOneWidget);
+      expect(
+        find.textContaining('only start and stop a local daemon'),
+        findsOneWidget,
+      );
       final start = find.widgetWithText(MButton, 'Start service');
       expect(tester.widget<MButton>(start).onPressed, isNull);
       expect(starter.starts, isEmpty);
@@ -316,6 +321,51 @@ void main() {
       expect(find.text('Native VPN/TUN'), findsOneWidget);
       expect(find.text('Available'), findsOneWidget);
       expect(find.text('Ready'), findsOneWidget);
+    });
+  });
+
+  group('NetworksPage networks', () {
+    testWidgets('a leave that outlives its row does not touch disposed state', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient(
+        networks: <ManyTierNetwork>[
+          const ManyTierNetwork(
+            id: '8056c2e21c000001',
+            name: 'Earth',
+            status: 'OK',
+            assignedAddresses: <String>[],
+            mac: '',
+            mtu: 2800,
+          ),
+        ],
+      );
+      final gate = Completer<void>();
+      client.leaveGate = gate;
+
+      await tester.pumpWidget(_app(client));
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      await tester.tap(find.widgetWithText(MButton, 'Leave'));
+      await _settle(tester);
+      await tester.tap(find.widgetWithText(MButton, 'Leave').last);
+      await _settle(tester);
+      expect(find.text('Leaving...'), findsOneWidget);
+
+      // A poll lands while the request is in flight and drops the row.
+      client.networks_ = <ManyTierNetwork>[];
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(NetworksPage)),
+      );
+      await container.read(daemonConnectionProvider.notifier).refresh();
+      await _settle(tester);
+      expect(find.text('Earth'), findsNothing);
+
+      gate.complete();
+      await _settle(tester);
+
+      expect(tester.takeException(), isNull);
     });
   });
 

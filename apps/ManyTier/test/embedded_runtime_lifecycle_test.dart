@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:manytier_app/src/embedded/embedded_node.dart';
 import 'package:manytier_app/src/embedded/embedded_virtual_network.dart';
+import 'package:manytier_app/src/embedded/embedded_virtual_network_channel.dart';
 import 'package:manytier_app/src/state/embedded_runtime_lifecycle.dart';
 
 import 'fakes/fake_embedded_runtime_starter.dart';
@@ -58,11 +60,86 @@ void main() {
         networkId: 0x8056c2e21c000001,
       ),
     );
-    await Future<void>.delayed(Duration.zero);
+    await _waitForActionPublish();
 
     final state = container.read(embeddedRuntimeLifecycleProvider);
     expect(state.actionCount, 1);
     expect(state.lastAction?.kind, EmbeddedNodeActionKind.networkConfigured);
+  });
+
+  test('publishes a burst of actions as one state change', () async {
+    final starter = FakeEmbeddedRuntimeStarter();
+    final container = ProviderContainer(
+      overrides: <Override>[
+        embeddedRuntimeStarterProvider.overrideWithValue(starter),
+        embeddedVirtualNetworkFactoryResolverProvider.overrideWithValue(
+          _unsupportedVirtualNetworkResolver,
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    addTearDown(starter.dispose);
+
+    await container.read(embeddedRuntimeLifecycleProvider.notifier).start();
+    final published = <int>[];
+    container.listen<EmbeddedRuntimeLifecycleState>(
+      embeddedRuntimeLifecycleProvider,
+      (previous, next) => published.add(next.actionCount),
+    );
+
+    for (var i = 0; i < 50; i++) {
+      starter.actions.add(
+        EmbeddedNodeAction(
+          kind: EmbeddedNodeActionKind.frameReceived,
+          networkId: 0x8056c2e21c000001,
+          ethertype: 0x0800,
+          data: <int>[0x45, i],
+        ),
+      );
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(published, isEmpty);
+
+    await _waitForActionPublish();
+    expect(published, <int>[50]);
+    expect(
+      container.read(embeddedRuntimeLifecycleProvider).lastAction?.data,
+      <int>[0x45, 49],
+    );
+  });
+
+  test('stopping leaves no pending action update behind', () async {
+    final starter = FakeEmbeddedRuntimeStarter();
+    final container = ProviderContainer(
+      overrides: <Override>[
+        embeddedRuntimeStarterProvider.overrideWithValue(starter),
+        embeddedVirtualNetworkFactoryResolverProvider.overrideWithValue(
+          _unsupportedVirtualNetworkResolver,
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    addTearDown(starter.dispose);
+
+    final controller = container.read(
+      embeddedRuntimeLifecycleProvider.notifier,
+    );
+    await controller.start();
+    starter.actions.add(
+      EmbeddedNodeAction(kind: EmbeddedNodeActionKind.frameReceived),
+    );
+    await Future<void>.delayed(Duration.zero);
+    await controller.stop();
+
+    final published = <EmbeddedRuntimeLifecycleState>[];
+    container.listen<EmbeddedRuntimeLifecycleState>(
+      embeddedRuntimeLifecycleProvider,
+      (previous, next) => published.add(next),
+    );
+    await _waitForActionPublish();
+
+    expect(published, isEmpty);
+    expect(container.read(embeddedRuntimeLifecycleProvider).actionCount, 0);
   });
 
   test('reports virtual-network support from the resolved factory', () async {
@@ -83,6 +160,31 @@ void main() {
     expect(support.isSupported, isTrue);
     expect(support.reason, isNull);
     expect(virtualNetworks.disposeCalls, 1);
+  });
+
+  test('probes native virtual-network support once', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannelEmbeddedVirtualNetworkFactory.defaultChannel;
+    final probes = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      probes.add(call);
+      return <String, Object?>{'supported': true, 'platform': 'macos'};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    final support = await container.read(
+      embeddedVirtualNetworkSupportProvider.future,
+    );
+
+    expect(support.isSupported, isTrue);
+    expect(support.platform, 'macos');
+    expect(probes.map((call) => call.method), <String>[
+      'virtualNetworkSupport',
+    ]);
   });
 
   test('reports virtual-network unsupported reason', () async {
@@ -156,7 +258,7 @@ void main() {
         EmbeddedNodeAction(
           kind: EmbeddedNodeActionKind.localReply,
           networkId: 0x8056c2e21c000001,
-          ethertype: 0x0806,
+          ethertype: 0x86dd,
           data: const <int>[0xaa, 0xbb],
         ),
       );
@@ -172,6 +274,7 @@ void main() {
       expect(starter.virtualPackets, hasLength(1));
       expect(starter.virtualPackets.single.networkId, 0x8056c2e21c000001);
       expect(starter.virtualPackets.single.packet, <int>[0x45, 0, 0, 20]);
+      await _waitForActionPublish();
       expect(container.read(embeddedRuntimeLifecycleProvider).actionCount, 3);
     },
   );
@@ -326,6 +429,12 @@ void main() {
 
     expect(starter.closes, 1);
   });
+}
+
+Future<void> _waitForActionPublish() {
+  return Future<void>.delayed(
+    embeddedRuntimeActionPublishInterval + const Duration(milliseconds: 50),
+  );
 }
 
 Future<EmbeddedVirtualNetworkFactory>

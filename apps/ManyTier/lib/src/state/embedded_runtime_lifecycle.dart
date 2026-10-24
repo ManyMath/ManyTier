@@ -16,6 +16,11 @@ import 'service_lifecycle.dart';
 typedef EmbeddedVirtualNetworkFactoryResolver =
     Future<EmbeddedVirtualNetworkFactory> Function();
 
+/// How often the action counters are published while a runtime is running.
+const Duration embeddedRuntimeActionPublishInterval = Duration(
+  milliseconds: 250,
+);
+
 class StartedEmbeddedRuntime {
   const StartedEmbeddedRuntime({
     required this.config,
@@ -189,6 +194,9 @@ class EmbeddedRuntimeLifecycleController
   final Ref _ref;
   StreamSubscription<EmbeddedNodeAction>? _actions;
   EmbeddedVirtualNetworkCoordinator? _virtualNetworks;
+  int _unpublishedActions = 0;
+  EmbeddedNodeAction? _unpublishedLastAction;
+  Timer? _actionPublishTimer;
 
   EmbeddedRuntimeStarter get _starter =>
       _ref.read(embeddedRuntimeStarterProvider);
@@ -227,6 +235,7 @@ class EmbeddedRuntimeLifecycleController
       return;
     }
     final startConfig = config ?? this.startConfig();
+    _discardUnpublishedActions();
     state = state.copyWith(
       starting: true,
       clearError: true,
@@ -289,6 +298,7 @@ class EmbeddedRuntimeLifecycleController
     try {
       unawaited(_actions?.cancel());
       _actions = null;
+      _publishActions();
       final virtualNetworks = _virtualNetworks;
       _virtualNetworks = null;
       await virtualNetworks?.close();
@@ -300,11 +310,17 @@ class EmbeddedRuntimeLifecycleController
   }
 
   void _handleRuntimeAction(EmbeddedNodeAction action) {
-    state = state.copyWith(
-      actionCount: state.actionCount + 1,
-      lastAction: action,
-      clearError: true,
+    // Every inbound frame is an action; publishing each one would rebuild
+    // the dashboard per packet, so the counters go out on a timer.
+    _unpublishedActions++;
+    _unpublishedLastAction = action;
+    _actionPublishTimer ??= Timer(
+      embeddedRuntimeActionPublishInterval,
+      _publishActions,
     );
+    if (state.error != null) {
+      state = state.copyWith(clearError: true);
+    }
     final virtualNetworks = _virtualNetworks;
     if (virtualNetworks != null) {
       unawaited(_routeVirtualNetworkAction(virtualNetworks, action));
@@ -323,8 +339,28 @@ class EmbeddedRuntimeLifecycleController
     }
   }
 
+  void _publishActions() {
+    _actionPublishTimer?.cancel();
+    _actionPublishTimer = null;
+    if (!mounted || _unpublishedActions == 0) return;
+    state = state.copyWith(
+      actionCount: state.actionCount + _unpublishedActions,
+      lastAction: _unpublishedLastAction,
+    );
+    _unpublishedActions = 0;
+    _unpublishedLastAction = null;
+  }
+
+  void _discardUnpublishedActions() {
+    _actionPublishTimer?.cancel();
+    _actionPublishTimer = null;
+    _unpublishedActions = 0;
+    _unpublishedLastAction = null;
+  }
+
   @override
   void dispose() {
+    _discardUnpublishedActions();
     unawaited(_actions?.cancel());
     unawaited(_virtualNetworks?.close());
     final runtime = state.runtime;

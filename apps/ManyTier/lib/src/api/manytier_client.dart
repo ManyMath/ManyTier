@@ -6,6 +6,7 @@
 /// `crates/zerotier-service/src/api/types.rs`.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -777,14 +778,20 @@ class HttpManyTierClient implements ManyTierClient {
         ),
       );
 
+  /// A local daemon answers in milliseconds; a request still pending after
+  /// this is a hung service, and the poller must not wait on it forever.
+  static const Duration requestTimeout = Duration(seconds: 10);
+
   Future<http.Response> _run(Future<http.Response> Function() request) async {
     final http.Response res;
     try {
-      res = await request();
+      res = await request().timeout(requestTimeout);
     } on http.ClientException catch (e) {
       // package:http normalizes socket-level failures (connection refused,
       // reset, DNS) to ClientException on every platform, including web.
       throw ServiceUnreachable(e.message);
+    } on TimeoutException {
+      throw const ServiceUnreachable('the service did not answer in time');
     }
     if (res.statusCode == 401) {
       throw const Unauthorized();

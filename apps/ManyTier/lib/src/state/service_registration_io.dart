@@ -4,6 +4,7 @@ library;
 import 'dart:io';
 
 import 'service_process.dart';
+import 'service_process_io.dart';
 import 'service_registration.dart';
 
 typedef ProcessRunner =
@@ -17,20 +18,28 @@ class LaunchdManyTierServiceRegistrar implements ManyTierServiceRegistrar {
   LaunchdManyTierServiceRegistrar({
     Map<String, String>? environment,
     ProcessRunner? processRunner,
+    bool? isMacOS,
+    Future<void> Function(Duration delay)? sleep,
   }) : _environment = environment ?? Platform.environment,
-       _runProcess = processRunner ?? Process.run;
+       _runProcess = processRunner ?? Process.run,
+       _isMacOS = isMacOS ?? Platform.isMacOS,
+       _sleep = sleep ?? Future<void>.delayed;
 
   static const String _label = 'com.manymath.manytier.service';
+  static const int _bootstrapAttempts = 5;
+  static const Duration _bootstrapRetryDelay = Duration(milliseconds: 400);
 
   final Map<String, String> _environment;
   final ProcessRunner _runProcess;
+  final bool _isMacOS;
+  final Future<void> Function(Duration delay) _sleep;
 
   @override
-  bool get isSupported => Platform.isMacOS && _home != null;
+  bool get isSupported => _isMacOS && _home != null;
 
   @override
   String? get unsupportedReason {
-    if (!Platform.isMacOS) {
+    if (!_isMacOS) {
       return 'Persistent service registration is only available on macOS.';
     }
     if (_home == null) {
@@ -66,7 +75,7 @@ class LaunchdManyTierServiceRegistrar implements ManyTierServiceRegistrar {
       loaded: installed && await _isLoaded(),
       label: _label,
       plistPath: plist,
-      command: installed ? (await _commandFor(request)).commandLine : null,
+      command: installed ? await _installedCommand(plist) : null,
     );
   }
 
@@ -87,7 +96,7 @@ class LaunchdManyTierServiceRegistrar implements ManyTierServiceRegistrar {
       domain,
       _plistPath,
     ], ignoreFailure: true);
-    await _runLaunchctl(<String>['bootstrap', domain, _plistPath]);
+    await _bootstrap(domain);
 
     return inspect(request);
   }
@@ -139,36 +148,32 @@ class LaunchdManyTierServiceRegistrar implements ManyTierServiceRegistrar {
   }
 
   Future<String> _resolveExecutable() async {
-    final String? configured = _configuredExecutable;
-    if (configured != null) {
-      final String? configuredOnPath = _findOnPath(configured);
-      if (configuredOnPath != null) return configuredOnPath;
-      return File(configured).absolute.path;
-    }
-    final String? path = _findOnPath('manytier');
+    final String? path = findManyTierExecutable(_environment);
     if (path != null) return path;
     throw const ServiceRegistrationUnavailable(
       'Could not find the manytier binary. Set MANYTIER_BINARY or add it to PATH before installing the service.',
     );
   }
 
-  String? _findOnPath(String executable) {
-    final String? path = _environment['PATH'];
-    if (path == null || path.isEmpty) return null;
-    final List<String> extensions = Platform.isWindows
-        ? (_environment['PATHEXT'] ?? '.EXE;.BAT;.CMD')
-              .split(';')
-              .where((String extension) => extension.isNotEmpty)
-              .toList()
-        : <String>[''];
-    for (final String dir in path.split(Platform.isWindows ? ';' : ':')) {
-      if (dir.isEmpty) continue;
-      for (final String extension in extensions) {
-        final File candidate = File('$dir/$executable$extension');
-        if (candidate.existsSync()) return candidate.path;
-      }
+  /// The command the installed agent runs, read back from its plist so an
+  /// existing agent can be shown and removed without resolving the binary.
+  Future<String?> _installedCommand(String plistPath) async {
+    final String contents;
+    try {
+      contents = await File(plistPath).readAsString();
+    } on FileSystemException {
+      return null;
     }
-    return null;
+    final RegExpMatch? arguments = RegExp(
+      r'<key>ProgramArguments</key>\s*<array>(.*?)</array>',
+      dotAll: true,
+    ).firstMatch(contents);
+    if (arguments == null) return null;
+    final List<String> parts = RegExp(r'<string>(.*?)</string>', dotAll: true)
+        .allMatches(arguments.group(1)!)
+        .map((RegExpMatch match) => _unescapeXml(match.group(1)!))
+        .toList();
+    return parts.isEmpty ? null : quoteCommand(parts);
   }
 
   Future<bool> _isLoaded() async {
@@ -192,12 +197,40 @@ class LaunchdManyTierServiceRegistrar implements ManyTierServiceRegistrar {
     );
   }
 
+  /// bootout of a running agent can return before the old instance has
+  /// exited, and bootstrap then fails with "5: Input/output error" until it
+  /// has, so retry that error briefly.
+  Future<void> _bootstrap(String domain) async {
+    final List<String> arguments = <String>['bootstrap', domain, _plistPath];
+    ProcessResult result = await _runProcess('launchctl', arguments);
+    for (
+      int attempt = 1;
+      attempt < _bootstrapAttempts && _isIoError(result);
+      attempt++
+    ) {
+      await _sleep(_bootstrapRetryDelay);
+      result = await _runProcess('launchctl', arguments);
+    }
+    _checkLaunchctl(result, arguments);
+  }
+
+  bool _isIoError(ProcessResult result) {
+    return result.exitCode == 5 ||
+        (result.exitCode != 0 &&
+            '${result.stderr}'.contains('Input/output error'));
+  }
+
   Future<void> _runLaunchctl(
     List<String> arguments, {
     bool ignoreFailure = false,
   }) async {
     final ProcessResult result = await _runProcess('launchctl', arguments);
-    if (result.exitCode == 0 || ignoreFailure) return;
+    if (ignoreFailure) return;
+    _checkLaunchctl(result, arguments);
+  }
+
+  void _checkLaunchctl(ProcessResult result, List<String> arguments) {
+    if (result.exitCode == 0) return;
     final String details = <String>[
       '${result.stderr}'.trim(),
       '${result.stdout}'.trim(),
@@ -239,6 +272,15 @@ ${command.parts.map((String part) => '    <string>${_escapeXml(part)}</string>')
         .replaceAll('>', '&gt;')
         .replaceAll('"', '&quot;')
         .replaceAll("'", '&apos;');
+  }
+
+  String _unescapeXml(String value) {
+    return value
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&apos;', "'")
+        .replaceAll('&amp;', '&');
   }
 
   void _throwIfUnsupported() {

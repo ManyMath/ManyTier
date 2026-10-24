@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:manytier_app/src/api/manytier_client.dart';
 
 /// In-memory [ManyTierClient] for widget tests: no HTTP, no daemon.
@@ -35,6 +37,9 @@ class FakeManyTierClient implements ManyTierClient {
 
   /// If set, thrown by [orbitMoon]/[deorbitMoon] instead of mutating state.
   ManyTierException? nextActionError;
+
+  /// If set, [leaveNetwork] waits for it before removing the network.
+  Completer<void>? leaveGate;
 
   int statusCalls = 0;
   int networksCalls = 0;
@@ -82,6 +87,7 @@ class FakeManyTierClient implements ManyTierClient {
 
   @override
   Future<void> leaveNetwork(String networkId) async {
+    await leaveGate?.future;
     networks_ = networks_
         .where((ManyTierNetwork n) => n.id != networkId)
         .toList();

@@ -229,12 +229,30 @@ final discoveredTokenProvider = FutureProvider<String?>(
   (ref) => discoverAuthToken(),
 );
 
+/// True when [host] names this machine (127.0.0.1, ::1, or localhost).
+bool isLoopbackHost(String host) {
+  final String normalized = host.trim().toLowerCase();
+  return normalized == '127.0.0.1' ||
+      normalized == 'localhost' ||
+      normalized == '::1' ||
+      normalized == '[::1]';
+}
+
 /// The token sent: manual override first, else the discovered one.
+///
+/// The discovered token belongs to the daemon on this machine, so it is only
+/// used when the connection targets loopback. Sending it to any other host
+/// would leak the local daemon's secret in cleartext over HTTP; remote
+/// connections get no token until the user pastes one (the Unauthorized card
+/// prompts for it).
 final effectiveTokenProvider = Provider<String?>((ref) {
   final SavedConnection settings = ref.watch(connectionSettingsProvider);
   final String? manual = settings.manualToken;
   if (manual != null && manual.isNotEmpty) {
     return manual;
+  }
+  if (!isLoopbackHost(settings.host)) {
+    return null;
   }
   return ref.watch(discoveredTokenProvider).valueOrNull;
 });

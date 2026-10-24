@@ -186,7 +186,8 @@ jobs:
           export MANYTIER_FFI_LIBRARY="$PWD/target/debug/libzerotier_ffi.so"
           cd apps/ManyTier
           flutter pub get
-          flutter test --no-pub test/native_ffi_smoke_test.dart test/embedded_node_test.dart test/embedded_node_runtime_test.dart
+          dart analyze lib test
+          flutter test --no-pub
 
   docker-build:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')

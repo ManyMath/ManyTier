@@ -6,8 +6,12 @@ import 'embedded_node.dart';
 import 'embedded_node_factory.dart';
 import 'embedded_node_runtime.dart';
 
-const bool embeddedNodeRuntimeEntryPointSupported = true;
-const String? embeddedNodeRuntimeEntryPointUnsupportedReason = null;
+// The iOS app has no packet tunnel target and does not link zerotier-ffi;
+// without the library, symbol lookup in the process image fails at start.
+bool get embeddedNodeRuntimeEntryPointSupported => !Platform.isIOS;
+String? get embeddedNodeRuntimeEntryPointUnsupportedReason => Platform.isIOS
+    ? 'The embedded node runtime is not available on iOS.'
+    : null;
 
 typedef NativeIdentitySecretGenerator = String Function({String? libraryPath});
 

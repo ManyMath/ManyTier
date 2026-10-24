@@ -248,10 +248,16 @@ class EmbeddedVirtualNetworkCoordinator {
   }
 
   Future<void> _writeToInterface(EmbeddedNodeAction action) async {
+    // The interface is layer 3 (an IP tunnel): ARP replies and other non-IP
+    // frames from layer-2 peers cannot be written to it.
+    if (!_isIpEthertype(action.ethertype)) return;
     final binding = _interfaces[action.networkId];
     if (binding == null) return;
     await binding.network.write(Uint8List.fromList(action.data));
   }
+
+  static bool _isIpEthertype(int ethertype) =>
+      ethertype == 0x0800 || ethertype == 0x86dd;
 
   Future<void> _forwardPacket(int networkId, Uint8List packet) async {
     try {

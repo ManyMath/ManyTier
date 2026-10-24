@@ -208,6 +208,7 @@ class _NotRunningCard extends HookConsumerWidget {
                           await Future<void>.delayed(
                             const Duration(milliseconds: 250),
                           );
+                          if (!context.mounted) return;
                           await ref
                               .read(daemonConnectionProvider.notifier)
                               .refresh();
@@ -225,6 +226,7 @@ class _NotRunningCard extends HookConsumerWidget {
                             await ref
                                 .read(serviceRegistrationProvider.notifier)
                                 .uninstall();
+                            if (!context.mounted) return;
                             await ref
                                 .read(daemonConnectionProvider.notifier)
                                 .refresh();
@@ -249,6 +251,7 @@ class _NotRunningCard extends HookConsumerWidget {
                             await Future<void>.delayed(
                               const Duration(milliseconds: 250),
                             );
+                            if (!context.mounted) return;
                             await ref
                                 .read(daemonConnectionProvider.notifier)
                                 .refresh();
@@ -493,13 +496,16 @@ class _EmbeddedRuntimeCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final lifecycle = ref.watch(embeddedRuntimeLifecycleProvider);
-    if (!lifecycle.isRunning &&
-        lifecycle.error == null &&
-        !lifecycle.starting &&
-        !lifecycle.stopping) {
-      return const SizedBox.shrink();
-    }
+    final visible = ref.watch(
+      embeddedRuntimeLifecycleProvider.select(
+        (lifecycle) =>
+            lifecycle.isRunning ||
+            lifecycle.error != null ||
+            lifecycle.starting ||
+            lifecycle.stopping,
+      ),
+    );
+    if (!visible) return const SizedBox.shrink();
 
     return const Padding(
       padding: EdgeInsets.only(top: 16),
@@ -732,6 +738,7 @@ class _ManagedServiceCard extends ConsumerWidget {
                             await ref
                                 .read(serviceLifecycleProvider.notifier)
                                 .stop();
+                            if (!context.mounted) return;
                             await ref
                                 .read(daemonConnectionProvider.notifier)
                                 .refresh();
@@ -827,6 +834,7 @@ class _SystemServiceCard extends HookConsumerWidget {
                             await ref
                                 .read(serviceRegistrationProvider.notifier)
                                 .uninstall();
+                            if (!context.mounted) return;
                             await ref
                                 .read(daemonConnectionProvider.notifier)
                                 .refresh();
@@ -944,17 +952,18 @@ class _NetworkCard extends HookConsumerWidget {
         confirmLabel: 'Leave',
         confirmVariant: MButtonVariant.destructive,
       );
-      if (!confirmed) return;
+      if (!confirmed || !context.mounted) return;
 
       leaving.value = true;
       error.value = null;
       try {
         await ref.read(manyTierClientProvider).leaveNetwork(network.id);
+        if (!context.mounted) return;
         await ref.read(daemonConnectionProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        error.value = e.message;
+        if (context.mounted) error.value = e.message;
       } finally {
-        leaving.value = false;
+        if (context.mounted) leaving.value = false;
       }
     }
 
@@ -1036,13 +1045,15 @@ class _JoinCard extends HookConsumerWidget {
         await ref
             .read(manyTierClientProvider)
             .joinNetwork(networkId.value.trim());
+        if (!context.mounted) return;
         await ref.read(daemonConnectionProvider.notifier).refresh();
+        if (!context.mounted) return;
         controller.value = '';
         networkId.value = '';
       } on ManyTierException catch (e) {
-        error.value = e.message;
+        if (context.mounted) error.value = e.message;
       } finally {
-        joining.value = false;
+        if (context.mounted) joining.value = false;
       }
     }
 
@@ -1372,7 +1383,7 @@ class _ControllerNetworkCard extends HookConsumerWidget {
               return _EditControllerNetworkDialog(network: network);
             },
           );
-      if (update == null) return;
+      if (update == null || !context.mounted) return;
 
       editing.value = true;
       error.value = null;
@@ -1380,11 +1391,12 @@ class _ControllerNetworkCard extends HookConsumerWidget {
         await ref
             .read(manyTierClientProvider)
             .updateControllerNetwork(network.id, update);
+        if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        error.value = e.message;
+        if (context.mounted) error.value = e.message;
       } finally {
-        editing.value = false;
+        if (context.mounted) editing.value = false;
       }
     }
 
@@ -1399,7 +1411,7 @@ class _ControllerNetworkCard extends HookConsumerWidget {
         confirmLabel: 'Delete',
         confirmVariant: MButtonVariant.destructive,
       );
-      if (!confirmed) return;
+      if (!confirmed || !context.mounted) return;
 
       deleting.value = true;
       error.value = null;
@@ -1407,11 +1419,12 @@ class _ControllerNetworkCard extends HookConsumerWidget {
         await ref
             .read(manyTierClientProvider)
             .deleteControllerNetwork(network.id);
+        if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        error.value = e.message;
+        if (context.mounted) error.value = e.message;
       } finally {
-        deleting.value = false;
+        if (context.mounted) deleting.value = false;
       }
     }
 
@@ -1720,11 +1733,12 @@ class _ControllerMemberRow extends HookConsumerWidget {
               member.id,
               ControllerMemberUpdate(authorized: !member.authorized),
             );
+        if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        error.value = e.message;
+        if (context.mounted) error.value = e.message;
       } finally {
-        saving.value = false;
+        if (context.mounted) saving.value = false;
       }
     }
 
@@ -1735,7 +1749,7 @@ class _ControllerMemberRow extends HookConsumerWidget {
           return _EditMemberIpsDialog(member: member);
         },
       );
-      if (ips == null) return;
+      if (ips == null || !context.mounted) return;
 
       saving.value = true;
       error.value = null;
@@ -1747,11 +1761,12 @@ class _ControllerMemberRow extends HookConsumerWidget {
               member.id,
               ControllerMemberUpdate(ipAssignments: ips),
             );
+        if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        error.value = e.message;
+        if (context.mounted) error.value = e.message;
       } finally {
-        saving.value = false;
+        if (context.mounted) saving.value = false;
       }
     }
 
@@ -1766,7 +1781,7 @@ class _ControllerMemberRow extends HookConsumerWidget {
         confirmLabel: 'Delete',
         confirmVariant: MButtonVariant.destructive,
       );
-      if (!confirmed) return;
+      if (!confirmed || !context.mounted) return;
 
       saving.value = true;
       error.value = null;
@@ -1774,11 +1789,12 @@ class _ControllerMemberRow extends HookConsumerWidget {
         await ref
             .read(manyTierClientProvider)
             .deleteControllerMember(network.id, member.id);
+        if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        error.value = e.message;
+        if (context.mounted) error.value = e.message;
       } finally {
-        saving.value = false;
+        if (context.mounted) saving.value = false;
       }
     }
 
@@ -1933,15 +1949,17 @@ class _CreateControllerNetworkCard extends HookConsumerWidget {
                 private: true,
               ),
             );
+        if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
+        if (!context.mounted) return;
         addressController.value = '';
         nameController.value = '';
         address.value = '';
         name.value = '';
       } on ManyTierException catch (e) {
-        error.value = e.message;
+        if (context.mounted) error.value = e.message;
       } finally {
-        creating.value = false;
+        if (context.mounted) creating.value = false;
       }
     }
 
@@ -2109,17 +2127,18 @@ class _MoonRow extends HookConsumerWidget {
         confirmLabel: 'Deorbit',
         confirmVariant: MButtonVariant.destructive,
       );
-      if (!confirmed) return;
+      if (!confirmed || !context.mounted) return;
 
       deorbiting.value = true;
       error.value = null;
       try {
         await ref.read(manyTierClientProvider).deorbitMoon(moon.id);
+        if (!context.mounted) return;
         await ref.read(moonsProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        error.value = e.message;
+        if (context.mounted) error.value = e.message;
       } finally {
-        deorbiting.value = false;
+        if (context.mounted) deorbiting.value = false;
       }
     }
 
@@ -2192,13 +2211,15 @@ class _OrbitMoonCard extends HookConsumerWidget {
       error.value = null;
       try {
         await ref.read(manyTierClientProvider).orbitMoon(moonId.value.trim());
+        if (!context.mounted) return;
         await ref.read(moonsProvider.notifier).refresh();
+        if (!context.mounted) return;
         controller.value = '';
         moonId.value = '';
       } on ManyTierException catch (e) {
-        error.value = e.message;
+        if (context.mounted) error.value = e.message;
       } finally {
-        orbiting.value = false;
+        if (context.mounted) orbiting.value = false;
       }
     }
 

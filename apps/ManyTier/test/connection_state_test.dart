@@ -291,6 +291,61 @@ void main() {
     });
   });
 
+  group('effectiveTokenProvider', () {
+    ProviderContainer containerFor(SavedConnection connection) {
+      final container = ProviderContainer(
+        overrides: <Override>[
+          discoveredTokenProvider.overrideWith((ref) async => 'discovered'),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(connectionsProvider.notifier).state = <SavedConnection>[
+        connection,
+      ];
+      container.read(activeConnectionIdProvider.notifier).state = connection.id;
+      return container;
+    }
+
+    Future<void> settle(ProviderContainer container) async {
+      await container.read(discoveredTokenProvider.future);
+    }
+
+    test('uses the discovered token for loopback hosts', () async {
+      for (final String host in <String>['127.0.0.1', 'localhost', '::1']) {
+        final container = containerFor(
+          SavedConnection(id: 'c', label: 'Local', host: host),
+        );
+        await settle(container);
+        expect(
+          container.read(effectiveTokenProvider),
+          'discovered',
+          reason: host,
+        );
+      }
+    });
+
+    test('never sends the discovered token to a remote host', () async {
+      final container = containerFor(
+        const SavedConnection(id: 'c', label: 'NAS', host: '192.168.1.10'),
+      );
+      await settle(container);
+      expect(container.read(effectiveTokenProvider), isNull);
+    });
+
+    test('a manual token overrides discovery on any host', () async {
+      final container = containerFor(
+        const SavedConnection(
+          id: 'c',
+          label: 'NAS',
+          host: '192.168.1.10',
+          manualToken: 'manual',
+        ),
+      );
+      await settle(container);
+      expect(container.read(effectiveTokenProvider), 'manual');
+    });
+  });
+
   group('SavedConnection JSON round-trip', () {
     test('toJson/fromJson preserves all fields', () {
       const original = SavedConnection(

@@ -128,7 +128,14 @@ class EmbeddedNodeHost {
             'SendTo action is missing a socket address.',
           );
         }
-        await _endpoint.send(Uint8List.fromList(action.data), address);
+        // One undeliverable datagram (an IPv6 endpoint on an IPv4 socket,
+        // a short write) must not discard the rest of the batch, which may
+        // carry received frames and network configs.
+        try {
+          await _endpoint.send(Uint8List.fromList(action.data), address);
+        } on Object catch (error, stackTrace) {
+          _actions.addError(error, stackTrace);
+        }
       } else if (action.kind == EmbeddedNodeActionKind.whoisNeeded) {
         await _handleActions(
           _session.sendWhois(action.zeroTierAddressList, _clock()),
