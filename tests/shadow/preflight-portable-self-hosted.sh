@@ -6,6 +6,7 @@ cd "$ROOT"
 
 # shellcheck source=tests/shadow/validation-paths.sh
 source "$ROOT/tests/shadow/validation-paths.sh"
+manytier_validation_require_node
 
 BASELINE_JSON="${MANYTIER_PORTABLE_BASELINE_JSON:-}"
 RUNNER_LABEL="${MANYTIER_PORTABLE_RUNNER_LABEL:-$(manytier_validation_host_label)}"
@@ -109,6 +110,7 @@ const supportedPortableContract = {
       'iputils-ping',
       'libglib2.0-0',
       'make',
+      'nodejs',
       'pkg-config',
       'python3',
       'zerotier-one',
@@ -118,6 +120,7 @@ const supportedPortableContract = {
       'curl',
       'docker.io (or Docker Engine)',
       'git',
+      'nodejs',
       'zerotier-one',
     ],
   },
@@ -132,7 +135,7 @@ const supportedPortableContract = {
     'CAP_NET_ADMIN for direct-host mode or privileged Docker access on the runner',
     'Repo checkout available on the runner',
     'Local UDP/API ports available for the self-hosted fallback harness',
-    'Hosted official-network execution remains out of scope for v1.7',
+    'Hosted official-network execution is out of scope for the self-hosted lanes (see tests/shadow/run-hosted-official-validation.sh)',
   ],
 };
 
@@ -261,6 +264,7 @@ cat >"$OUTPUT_MD" <<EOF
   - iputils-ping
   - libglib2.0-0
   - make
+  - nodejs
   - pkg-config
   - python3
   - zerotier-one
@@ -269,6 +273,7 @@ cat >"$OUTPUT_MD" <<EOF
   - curl
   - docker.io (or Docker Engine)
   - git
+  - nodejs
   - zerotier-one
 - required_binaries:
   - Rust toolchain: $RUST_TOOLCHAIN
@@ -300,7 +305,7 @@ $(node -e "const fs=require('fs'); const data=JSON.parse(fs.readFileSync(process
 
 ## Policy Guardrail
 
-Hosted official-network execution remains out of scope for v1.7.
+Hosted official-network execution is out of scope for the self-hosted lanes (see tests/shadow/run-hosted-official-validation.sh).
 EOF
 
 printf '%s\n' "$OUTPUT_MD"

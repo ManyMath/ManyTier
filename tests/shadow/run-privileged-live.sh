@@ -42,7 +42,7 @@ if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
     if [ -n "$SUDO_HOME" ]; then
         # Prefer the repo-pinned toolchain if it's installed for the invoking user.
         PINNED_TOOLCHAIN="$(
-            sed -n 's/^channel = \"\\([^\"]*\\)\"$/\\1/p' "$ROOT/rust-toolchain.toml" 2>/dev/null | head -n 1
+            sed -n 's/^channel = "\([^"]*\)"$/\1/p' "$ROOT/rust-toolchain.toml" 2>/dev/null | head -n 1
         )"
         if [ -n "$PINNED_TOOLCHAIN" ]; then
             for tdir in "$SUDO_HOME/.rustup/toolchains/$PINNED_TOOLCHAIN-"* "$SUDO_HOME/.rustup/toolchains/$PINNED_TOOLCHAIN"; do
@@ -154,7 +154,15 @@ EOF
 } 2>&1 | tee "$ARTIFACT_ROOT/run.log"
 
 if [[ "${MANYTIER_SKIP_LOCAL_MANIFEST:-0}" != "1" ]]; then
-    if ! ./tests/shadow/write-self-hosted-validation-manifest.sh --artifact-root "$ARTIFACT_ROOT" >/dev/null 2>&1; then
+    if ! ./tests/shadow/write-self-hosted-validation-manifest.sh --artifact-root "$ARTIFACT_ROOT" >/dev/null; then
         echo "WARNING: failed to generate self-hosted validation manifest" >&2
     fi
+fi
+
+# Each test above records a failure as a `FAILED:` marker so the lane keeps
+# going and the evidence bundle is complete; the lane itself must still fail.
+if grep -q '^FAILED: ' "$ARTIFACT_ROOT/run.log"; then
+    echo "Privileged live lane FAILED (see $ARTIFACT_ROOT/run.log):" >&2
+    grep '^FAILED: ' "$ARTIFACT_ROOT/run.log" >&2
+    exit 1
 fi

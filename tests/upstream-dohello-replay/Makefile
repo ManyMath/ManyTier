@@ -1,4 +1,4 @@
-# DIAGNOSTIC TOOLING: not part of core manytier build. See README.md.
+# DIAGNOSTIC TOOLING: not part of core manytier build. See README.md here.
 #
 # Builds the _doHELLO offline-replay harness against upstream ZeroTierOne 1.14.2.
 #

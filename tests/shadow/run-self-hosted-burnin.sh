@@ -140,7 +140,6 @@ fi
   echo
   echo "- generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "- artifact_root: $ARTIFACT_ROOT"
-  echo "- control_sample: tests/shadow/artifacts/run-20260412T205726/"
   echo
   echo "| Cell | Official Version | Environment Shape | Status | Artifact Root | Notes |"
   echo "|------|------------------|-------------------|--------|---------------|-------|"

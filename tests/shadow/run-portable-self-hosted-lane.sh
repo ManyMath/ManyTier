@@ -25,6 +25,16 @@ MANYTIER_PORTABLE_PREFLIGHT_ARTIFACT_ROOT="$PORTABLE_CONTRACT_ROOT" \
     --baseline-json "$WORKSTATION_BASELINE_ROOT/self-hosted-environment-report.json" \
     --runner-label "${MANYTIER_PORTABLE_RUNNER_LABEL:-portable-runner}" >/dev/null
 
+WORKSTATION_BASELINE_MD="$WORKSTATION_BASELINE_ROOT/self-hosted-environment-report.md"
+PORTABLE_CONTRACT_MD="$PORTABLE_CONTRACT_ROOT/portable-self-hosted-environment-report.md"
+report_field() {
+  sed -n "s/^- $2: //p" "$1" | head -n 1
+}
+WORKSTATION_SHAPE="$(report_field "$WORKSTATION_BASELINE_MD" recommended_environment_shape)"
+PORTABLE_CLASSIFICATION="$(report_field "$PORTABLE_CONTRACT_MD" classification)"
+
+# This lane only records why no portable proof ran: both preflights describe
+# this same host, so the portable contract can never come back ready here.
 REPORT_PATH="$ARTIFACT_ROOT/portable-self-hosted-report.md"
 cat >"$REPORT_PATH" <<EOF
 # Portable Self-Hosted Validation Report
@@ -33,12 +43,13 @@ cat >"$REPORT_PATH" <<EOF
 - artifact_root: $ARTIFACT_ROOT
 - status: blocked
 - classification: environment
+- portable_contract_classification: ${PORTABLE_CLASSIFICATION:-<missing>}
 - documented_path: VM or non-loopback runner
-- workstation_read: The current workstation has a working privileged Docker lane, but no separate VM or non-loopback runner is configured yet.
-- workstation_baseline_report: $WORKSTATION_BASELINE_ROOT/self-hosted-environment-report.md
-- portable_contract_report: $PORTABLE_CONTRACT_ROOT/portable-self-hosted-environment-report.md
+- workstation_read: This workstation's recommended self-hosted shape is ${WORKSTATION_SHAPE:-<unknown>}; no separate VM or non-loopback runner is configured.
+- workstation_baseline_report: $WORKSTATION_BASELINE_MD
+- portable_contract_report: $PORTABLE_CONTRACT_MD
 - next_step_guidance: ./tests/shadow/provision-portable-self-hosted-runner.sh --dry-run
-- hosted_policy: Hosted official-network execution remains deferred for v1.7.
+- hosted_policy: Hosted official-network execution is out of scope for the self-hosted lanes (see tests/shadow/run-hosted-official-validation.sh).
 
 ## Accepted Outcome
 

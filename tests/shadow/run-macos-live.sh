@@ -62,7 +62,9 @@ if [[ -n "${MANYTIER_ARTIFACT_ROOT:-}" ]]; then
 else
     ARTIFACT_ROOT="$(manytier_validation_artifact_parent)/run-$TIMESTAMP-macos"
 fi
-mkdir -p "$ARTIFACT_ROOT" "$ARTIFACT_ROOT/tmp" "$TARGET_DIR" "$SCRATCH_ROOT"
+# Stable cargo home outside ~/.cargo; set before the trap below refers to it.
+export CARGO_HOME="${MANYTIER_CARGO_HOME:-$TARGET_DIR/macos-cargo-home}"
+mkdir -p "$ARTIFACT_ROOT" "$ARTIFACT_ROOT/tmp" "$TARGET_DIR" "$SCRATCH_ROOT" "$CARGO_HOME"
 
 fix_ownership_on_exit() {
     if [ -z "$OWNER_UID" ] || [ -z "$OWNER_GID" ]; then
@@ -81,9 +83,6 @@ export MANYTIER_VALIDATION_RUNNER_KIND="${MANYTIER_VALIDATION_RUNNER_KIND:-host}
 export MANYTIER_PRIVILEGED_LIVE=1
 export MANYTIER_ARTIFACT_ROOT="$ARTIFACT_ROOT"
 export TMPDIR="$ARTIFACT_ROOT/tmp"
-# Stable cargo home outside ~/.cargo.
-export CARGO_HOME="${MANYTIER_CARGO_HOME:-$TARGET_DIR/macos-cargo-home}"
-mkdir -p "$CARGO_HOME"
 
 echo "Artifacts will be collected in: $ARTIFACT_ROOT"
 echo "Cargo: $CARGO_BIN ($("$CARGO_BIN" -V)), target dir: $TARGET_DIR"

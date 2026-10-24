@@ -51,6 +51,7 @@ BASE_PACKAGES=(
   iputils-ping
   libglib2.0-0
   make
+  nodejs
   pkg-config
   python3
   zerotier-one

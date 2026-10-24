@@ -5,7 +5,8 @@ name: Self-Hosted Interop Lane
 # CAP_NET_ADMIN, and Docker. Following the house pattern for host-mode
 # jobs, this uses the fixed checkout at /srv/manytier instead of
 # actions/checkout (node-based actions are unreliable in host mode).
-# Artifacts stay on the server under /srv/manytier/tests/shadow/artifacts/.
+# Artifacts stay on the server under /srv/manytier/tests/shadow/artifacts/,
+# in a timestamped run-* directory per run.
 # The hosted-official lane is NOT run here by policy: it requires an
 # interactive authorization checkpoint.
 on:
@@ -48,13 +49,11 @@ jobs:
               ./tests/shadow/run-self-hosted-tool-parity.sh
               ;;
             portable-refresh-m2o)
-              MANYTIER_PORTABLE_REFRESH_ARTIFACT_ROOT=tests/shadow/artifacts/verify-28-01 \
               ./tests/shadow/run-portable-self-hosted-refresh.sh \
                 --baseline-json tests/shadow/artifacts/verify-27-01-workstation/self-hosted-environment-report.json \
                 --direction manytier-client-official-controller
               ;;
             portable-refresh-o2m)
-              MANYTIER_PORTABLE_REFRESH_ARTIFACT_ROOT=tests/shadow/artifacts/verify-28-02 \
               ./tests/shadow/run-portable-self-hosted-refresh.sh \
                 --baseline-json tests/shadow/artifacts/verify-27-01-workstation/self-hosted-environment-report.json \
                 --direction official-client-manytier-controller

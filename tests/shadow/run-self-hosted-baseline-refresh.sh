@@ -67,7 +67,7 @@ else
 - note: No strict-lane runner is available on this workstation.
 - direct_probe_log: $ARTIFACT_ROOT/direct-probe.log
 - portable_environment_report: ${MANYTIER_PORTABLE_PREFLIGHT_REPORT_MD:-<missing>}
-- hosted_policy: Hosted official-network execution remains deferred for v1.7.
+- hosted_policy: Hosted official-network execution is out of scope for the self-hosted lanes (see tests/shadow/run-hosted-official-validation.sh).
 EOF
   printf '%s\n' "$ARTIFACT_ROOT/$OUTPUT_BASENAME"
   exit 1
@@ -132,7 +132,7 @@ cat >"$ARTIFACT_ROOT/$OUTPUT_BASENAME" <<EOF
 - manifest: $MANIFEST_PATH
 - network_id: $NETWORK_ID
 - assigned_ipv4: $ASSIGNED_IPV4
-- hosted_policy: Hosted official-network execution remains deferred for v1.7.
+- hosted_policy: Hosted official-network execution is out of scope for the self-hosted lanes (see tests/shadow/run-hosted-official-validation.sh).
 EOF
 
 printf '%s\n' "$ARTIFACT_ROOT/$OUTPUT_BASENAME"

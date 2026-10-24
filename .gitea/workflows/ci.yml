@@ -70,6 +70,7 @@ jobs:
           rustc --version
           cargo --version
       - run: cargo test --locked --all
+      - run: python3 tests/shadow/test_cleanup.py
 
   wasm-check:
     name: WASM Compilation Check

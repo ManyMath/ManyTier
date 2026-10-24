@@ -12,8 +12,8 @@
 //! `MANYTIER_PRIVILEGED_LIVE=1 tests/shadow/run-privileged-live.sh`.
 //!
 //! Prerequisites:
-//! - Shadow installed (e.g., ~/.local/bin/shadow)
-//! - cargo build --release -p shadow-node
+//! - Shadow on PATH, or MANYTIER_SHADOW_BIN pointing at it
+//! - cargo build --release -p shadow-node (CARGO_TARGET_DIR is honoured)
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -30,6 +30,7 @@ use pcap_file::DataLink;
 use serde::{Deserialize, Serialize};
 
 const SHADOW_BIN: &str = "shadow";
+const SHADOW_BIN_ENV: &str = "MANYTIER_SHADOW_BIN";
 const PRIVILEGED_LIVE_ENV: &str = "MANYTIER_PRIVILEGED_LIVE";
 const ARTIFACT_ROOT_ENV: &str = "MANYTIER_ARTIFACT_ROOT";
 const VALIDATION_FIXTURE_ROOT_ENV: &str = "MANYTIER_VALIDATION_FIXTURE_ROOT";
@@ -251,14 +252,19 @@ fn generate_identity_file(shadow_node_bin: &Path, identity_path: &Path) {
         .spawn()
         .expect("failed to start shadow-node for identity generation");
 
-    std::thread::sleep(std::time::Duration::from_secs(2));
+    // The identity search is memory-hard and can outlast a fixed sleep.
+    let deadline = Instant::now() + MANYTIER_STARTUP_TIMEOUT;
+    while !identity_file_ready(identity_path) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let _ = child.kill();
     let _ = child.wait();
 
     assert!(
         identity_file_ready(identity_path),
-        "Identity was not generated at {:?}",
-        identity_path
+        "Identity was not generated at {:?} within {:?}",
+        identity_path,
+        MANYTIER_STARTUP_TIMEOUT
     );
 }
 
@@ -333,11 +339,7 @@ fn setup_shadow_data(work_dir: &Path) {
     // Generate root identity by running shadow-node with --role root
     // It will create the identity file and start running; we kill it after a moment.
     let root_identity_path = data_dir.join("root.identity");
-    let target_dir = work_dir
-        .ancestors()
-        .find(|p| p.join("target").exists())
-        .expect("cannot find target directory");
-    let shadow_node_bin = target_dir.join("target/release/shadow-node");
+    let shadow_node_bin = shadow_node_binary_path(work_dir);
     generate_identity_file(&shadow_node_bin, &root_identity_path);
 
     // Generate peer identities similarly
@@ -404,14 +406,11 @@ fn run_shadow_capture(config: &str, work_dir: &Path) -> ShadowRunResult {
         .join("shadow-data")
         .canonicalize()
         .unwrap_or_else(|_| work_dir.join("shadow-data"));
-    let workspace_root = work_dir
-        .ancestors()
-        .find(|p| p.join("Cargo.toml").exists() && p.join("target").exists())
-        .expect("failed to locate workspace root for Shadow config rewrite");
-    let shadow_node_bin = workspace_root.join("target/release/shadow-node");
-    let zt_one_bin = workspace_root.join("tests/fixtures/zerotier-one");
+    let shadow_node_bin = shadow_node_binary_path(work_dir);
+    let zt_one_bin =
+        zerotier_one_binary_path(work_dir).expect("failed to locate zerotier-one binary");
     let rewritten = config_str.replace("shadow-data/", &format!("{}/", abs_data.display()));
-    // Also absolutize the GML graph file path (relative to configs/ directory)
+    // planet-sim is the only config with an external GML file; the rest inline theirs.
     let configs_dir = config_path.parent().unwrap();
     let rewritten = rewritten
         .replace(
@@ -425,22 +424,6 @@ fn run_shadow_capture(config: &str, work_dir: &Path) -> ShadowRunResult {
         .replace(
             "path: planet-sim.gml",
             &format!("path: {}/planet-sim.gml", configs_dir.display()),
-        )
-        .replace(
-            "path: three-node-relay.gml",
-            &format!("path: {}/three-node-relay.gml", configs_dir.display()),
-        )
-        .replace(
-            "path: five-node-nat.gml",
-            &format!("path: {}/five-node-nat.gml", configs_dir.display()),
-        )
-        .replace(
-            "path: vl2-ping.gml",
-            &format!("path: {}/vl2-ping.gml", configs_dir.display()),
-        )
-        .replace(
-            "path: vl2-interop.gml",
-            &format!("path: {}/vl2-interop.gml", configs_dir.display()),
         );
     // Replace __NETWORK_ID__ placeholder if network_id.txt exists
     let rewritten = {
@@ -463,11 +446,17 @@ fn run_shadow_capture(config: &str, work_dir: &Path) -> ShadowRunResult {
         std::fs::remove_dir_all(&shadow_data_dir).expect("failed to reset shadow.data");
     }
 
-    let output = Command::new(SHADOW_BIN)
+    let shadow_bin = shadow_binary_path(work_dir);
+    let output = Command::new(&shadow_bin)
         .arg(temp_config.file_name().unwrap())
         .current_dir(work_dir)
         .output()
-        .expect("Failed to execute shadow - is it installed?");
+        .unwrap_or_else(|error| {
+            panic!(
+                "failed to execute {} ({error}); install Shadow or set {SHADOW_BIN_ENV}",
+                shadow_bin.display()
+            )
+        });
 
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -1217,6 +1206,24 @@ fn manytier_binary_path(work_dir: &Path) -> Option<PathBuf> {
     Some(cargo_target_dir(work_dir).join("debug/manytier"))
 }
 
+fn shadow_node_binary_path(work_dir: &Path) -> PathBuf {
+    cargo_target_dir(work_dir).join("release/shadow-node")
+}
+
+fn shadow_binary_path(work_dir: &Path) -> PathBuf {
+    match std::env::var_os(SHADOW_BIN_ENV) {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            if path.is_absolute() {
+                path
+            } else {
+                workspace_root(work_dir).join(path)
+            }
+        }
+        None => PathBuf::from(SHADOW_BIN),
+    }
+}
+
 fn sanitize_artifact_label(label: &str) -> String {
     let mut slug = String::with_capacity(label.len());
     let mut last_was_dash = false;
@@ -1768,6 +1775,13 @@ fn check_host_native_handshake_evidence(
             .record_host_native("official zerotier-one NETWORK_CONFIG evidence (stdout/stderr)");
     }
 
+    // A decode error on either side is a wire mismatch, not tolerated noise.
+    for note in categorize_fallback_failure_notes(manytier_result, official_result) {
+        if note.starts_with("PROTOCOL:") {
+            evidence.unexpected_diff(note);
+        }
+    }
+
     // Expected difference: node addresses/IDs will differ (each has unique identity).
     evidence.expected_diff(
         "node addresses differ between ManyTier and official clients (each generates its own identity)",
@@ -1807,6 +1821,73 @@ fn read_zerotier_authtoken(zt_home: &Path) -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
+/// Call the local ZeroTier/ManyTier API. Returns the body only for a 2xx
+/// status; a bare curl exit status would also accept 4xx/5xx replies.
+fn local_api_call(method: &str, url: &str, authtoken: &str, body: Option<&str>) -> Option<String> {
+    use std::io::Write;
+    if authtoken.contains(['\r', '\n']) {
+        return None;
+    }
+    // GETs are polled until ready, so only report failed mutations.
+    let report = method != "GET";
+    let mut command = Command::new("curl");
+    command.args([
+        "-sS",
+        "--max-time",
+        "5",
+        "--noproxy",
+        "127.0.0.1,::1,localhost",
+        "-X",
+        method,
+        "-H",
+        "@-",
+        "-w",
+        "\n%{http_code}",
+    ]);
+    if let Some(body) = body {
+        command.args(["-H", "Content-Type: application/json", "-d", body]);
+    }
+    let mut child = command
+        .arg(url)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    // Keep the daemon token out of the process argument list.
+    if writeln!(child.stdin.take()?, "X-ZT1-Auth: {authtoken}").is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    let output = child.wait_with_output().ok()?;
+    if !output.status.success() {
+        if report {
+            eprintln!(
+                "[local-api] {} {} failed: {}",
+                method,
+                url,
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (body, status) = stdout.rsplit_once('\n')?;
+    if status.trim().starts_with('2') {
+        return Some(body.to_string());
+    }
+    if report {
+        eprintln!(
+            "[local-api] {} {} returned HTTP {}",
+            method,
+            url,
+            status.trim()
+        );
+    }
+    None
+}
+
 /// Query the zerotier-one local API to create a network.
 ///
 /// zerotier-one's controller API follows the same spec as ManyTier's.
@@ -1827,26 +1908,12 @@ fn create_network_via_zerotier_api(
         "http://127.0.0.1:{}/controller/network/{}______",
         api_port, controller_addr_hex
     );
-    let output = Command::new("curl")
-        .args([
-            "-s",
-            "-X",
-            "POST",
-            "-H",
-            &format!("X-ZT1-Auth: {}", authtoken),
-            "-H",
-            "Content-Type: application/json",
-            "-d",
-            fallback_network_create_body(),
-            &url,
-        ])
-        .output()
-        .ok()?;
-
-    if !output.status.success() {
-        return None;
-    }
-    let body = String::from_utf8_lossy(&output.stdout);
+    let body = local_api_call(
+        "POST",
+        &url,
+        authtoken,
+        Some(fallback_network_create_body()),
+    )?;
     // Parse JSON: {"id":"<network_id>",...}
     let v: serde_json::Value = serde_json::from_str(&body).ok()?;
     v.get("id")
@@ -1866,26 +1933,12 @@ fn create_network_via_manytier_api(
         "http://127.0.0.1:{}/controller/network/{}______",
         api_port, controller_addr_hex
     );
-    let output = Command::new("curl")
-        .args([
-            "-s",
-            "-X",
-            "POST",
-            "-H",
-            &format!("X-ZT1-Auth: {}", authtoken),
-            "-H",
-            "Content-Type: application/json",
-            "-d",
-            fallback_network_create_body(),
-            &url,
-        ])
-        .output()
-        .ok()?;
-
-    if !output.status.success() {
-        return None;
-    }
-    let body = String::from_utf8_lossy(&output.stdout);
+    let body = local_api_call(
+        "POST",
+        &url,
+        authtoken,
+        Some(fallback_network_create_body()),
+    )?;
     let v: serde_json::Value = serde_json::from_str(&body).ok()?;
     v.get("id")
         .and_then(|id| id.as_str())
@@ -1903,21 +1956,7 @@ fn authorize_member_via_zerotier_api(
         "http://127.0.0.1:{}/controller/network/{}/member/{}",
         api_port, network_id, member_addr_hex
     );
-    let output = Command::new("curl")
-        .args([
-            "-s",
-            "-X",
-            "POST",
-            "-H",
-            &format!("X-ZT1-Auth: {}", authtoken),
-            "-H",
-            "Content-Type: application/json",
-            "-d",
-            r#"{"authorized":true}"#,
-            &url,
-        ])
-        .output();
-    output.map(|o| o.status.success()).unwrap_or(false)
+    local_api_call("POST", &url, authtoken, Some(r#"{"authorized":true}"#)).is_some()
 }
 
 /// Authorize a member in a network via the ManyTier controller API.
@@ -1931,21 +1970,7 @@ fn authorize_member_via_manytier_api(
         "http://127.0.0.1:{}/controller/network/{}/member/{}",
         api_port, network_id, member_addr_hex
     );
-    let output = Command::new("curl")
-        .args([
-            "-s",
-            "-X",
-            "POST",
-            "-H",
-            &format!("X-ZT1-Auth: {}", authtoken),
-            "-H",
-            "Content-Type: application/json",
-            "-d",
-            r#"{"authorized":true}"#,
-            &url,
-        ])
-        .output();
-    output.map(|o| o.status.success()).unwrap_or(false)
+    local_api_call("POST", &url, authtoken, Some(r#"{"authorized":true}"#)).is_some()
 }
 
 /// Define a network-level capability and tag definition via the ManyTier controller API.
@@ -1970,21 +1995,7 @@ fn set_network_capability_and_tag_definition_via_manytier_api(
             {"id": 10, "name": "role", "default": 2, "enums": {"admin": 1, "user": 2}}
         ]
     });
-    let output = Command::new("curl")
-        .args([
-            "-s",
-            "-X",
-            "POST",
-            "-H",
-            &format!("X-ZT1-Auth: {}", authtoken),
-            "-H",
-            "Content-Type: application/json",
-            "-d",
-            &body.to_string(),
-            &url,
-        ])
-        .output();
-    output.map(|o| o.status.success()).unwrap_or(false)
+    local_api_call("POST", &url, authtoken, Some(&body.to_string())).is_some()
 }
 
 /// Authorize a member and grant it the network's capability + tag assignment in one
@@ -2004,21 +2015,7 @@ fn authorize_member_with_capability_and_tag_via_manytier_api(
         "capabilities": [1],
         "tags": [{"id": 10, "value": 1}]
     });
-    let output = Command::new("curl")
-        .args([
-            "-s",
-            "-X",
-            "POST",
-            "-H",
-            &format!("X-ZT1-Auth: {}", authtoken),
-            "-H",
-            "Content-Type: application/json",
-            "-d",
-            &body.to_string(),
-            &url,
-        ])
-        .output();
-    output.map(|o| o.status.success()).unwrap_or(false)
+    local_api_call("POST", &url, authtoken, Some(&body.to_string())).is_some()
 }
 
 /// Define a network-level rule chain that never delivers an explicit
@@ -2059,21 +2056,7 @@ fn set_network_capability_gated_rules_via_manytier_api(
             {"id": 1, "rules": [{"ruleType": 1, "not": false, "or": false, "value": []}]}
         ]
     });
-    let output = Command::new("curl")
-        .args([
-            "-s",
-            "-X",
-            "POST",
-            "-H",
-            &format!("X-ZT1-Auth: {}", authtoken),
-            "-H",
-            "Content-Type: application/json",
-            "-d",
-            &body.to_string(),
-            &url,
-        ])
-        .output();
-    output.map(|o| o.status.success()).unwrap_or(false)
+    local_api_call("POST", &url, authtoken, Some(&body.to_string())).is_some()
 }
 
 /// Authorize a member and set its exact capability-id assignment list (may be
@@ -2097,21 +2080,7 @@ fn authorize_member_with_capabilities_via_manytier_api(
         "authorized": true,
         "capabilities": capability_ids,
     });
-    let output = Command::new("curl")
-        .args([
-            "-s",
-            "-X",
-            "POST",
-            "-H",
-            &format!("X-ZT1-Auth: {}", authtoken),
-            "-H",
-            "Content-Type: application/json",
-            "-d",
-            &body.to_string(),
-            &url,
-        ])
-        .output();
-    output.map(|o| o.status.success()).unwrap_or(false)
+    local_api_call("POST", &url, authtoken, Some(&body.to_string())).is_some()
 }
 
 /// Read the link-layer (MAC) address of a network interface via `ip -o link
@@ -2250,19 +2219,7 @@ fn capture_icmp_delivery_evidence(
 /// Join a network via the ManyTier local service API.
 fn join_network_via_manytier_api(api_port: u16, authtoken: &str, network_id: &str) -> bool {
     let url = format!("http://127.0.0.1:{}/network/{}", api_port, network_id);
-    let output = Command::new("curl")
-        .args([
-            "-s",
-            "-X",
-            "POST",
-            "-H",
-            &format!("X-ZT1-Auth: {}", authtoken),
-            "-H",
-            "Content-Type: application/json",
-            &url,
-        ])
-        .output();
-    output.map(|o| o.status.success()).unwrap_or(false)
+    local_api_call("POST", &url, authtoken, None).is_some()
 }
 
 fn assigned_ipv4_via_manytier_api(
@@ -2271,15 +2228,7 @@ fn assigned_ipv4_via_manytier_api(
     network_id: &str,
 ) -> Option<String> {
     let url = format!("http://127.0.0.1:{}/network", api_port);
-    let output = Command::new("curl")
-        .args(["-s", "-H", &format!("X-ZT1-Auth: {}", authtoken), &url])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-
-    let body = String::from_utf8_lossy(&output.stdout);
+    let body = local_api_call("GET", &url, authtoken, None)?;
     let networks: serde_json::Value = serde_json::from_str(&body).ok()?;
     let entries = networks.as_array()?;
     let entry = entries.iter().find(|entry| {
@@ -2304,15 +2253,8 @@ fn network_status_via_manytier_api(
     network_id: &str,
 ) -> Option<String> {
     let url = format!("http://127.0.0.1:{}/network", api_port);
-    let output = Command::new("curl")
-        .args(["-s", "-H", &format!("X-ZT1-Auth: {}", authtoken), &url])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let networks: serde_json::Value =
-        serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).ok()?;
+    let body = local_api_call("GET", &url, authtoken, None)?;
+    let networks: serde_json::Value = serde_json::from_str(&body).ok()?;
     networks
         .as_array()?
         .iter()
@@ -2365,15 +2307,7 @@ fn assigned_ipv4_via_manytier_controller_member_api(
         "http://127.0.0.1:{}/controller/network/{}/member/{}",
         api_port, network_id, member_addr_hex
     );
-    let output = Command::new("curl")
-        .args(["-s", "-H", &format!("X-ZT1-Auth: {}", authtoken), &url])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-
-    let body = String::from_utf8_lossy(&output.stdout);
+    let body = local_api_call("GET", &url, authtoken, None)?;
     let member: serde_json::Value = serde_json::from_str(&body).ok()?;
     let assigned = member.get("ipAssignments")?.as_array()?;
     assigned
@@ -2544,7 +2478,20 @@ fn finish_interface_icmp_captures(
     sender_ip: &str,
     receiver_ip: &str,
 ) -> Option<RoutedPacketEvidence> {
-    let (sender, receiver) = (sender?, receiver?);
+    let (sender, receiver) = match (sender, receiver) {
+        (Some(sender), Some(receiver)) => (sender, receiver),
+        (sender, receiver) => {
+            // Stop whichever capture did start so no root tcpdump outlives
+            // the test.
+            if let Some(capture) = sender {
+                let _ = finish_interface_icmp_capture(capture);
+            }
+            if let Some(capture) = receiver {
+                let _ = finish_interface_icmp_capture(capture);
+            }
+            return None;
+        }
+    };
     // Relayed frames can take seconds to land.
     std::thread::sleep(std::time::Duration::from_secs(6));
     let sender_interface = sender.interface.clone();
@@ -3781,11 +3728,7 @@ fn setup_shadow_data_5node(work_dir: &Path) {
     let data_dir = work_dir.join("shadow-data");
     std::fs::create_dir_all(&data_dir).expect("failed to create shadow-data dir");
 
-    let target_dir = work_dir
-        .ancestors()
-        .find(|p| p.join("target").exists())
-        .expect("cannot find target directory");
-    let shadow_node_bin = target_dir.join("target/release/shadow-node");
+    let shadow_node_bin = shadow_node_binary_path(work_dir);
 
     // Generate root identity
     let root_identity_path = data_dir.join("root.identity");
@@ -3932,11 +3875,7 @@ fn setup_shadow_data_interop(work_dir: &Path) {
     let data_dir = work_dir.join("shadow-data");
     std::fs::create_dir_all(&data_dir).expect("failed to create shadow-data dir");
 
-    let target_dir = work_dir
-        .ancestors()
-        .find(|p| p.join("target").exists())
-        .expect("cannot find target directory");
-    let shadow_node_bin = target_dir.join("target/release/shadow-node");
+    let shadow_node_bin = shadow_node_binary_path(work_dir);
 
     // Generate identities: root, controller, mt-peer
     for name in &["root", "controller", "mt-peer"] {
@@ -4032,6 +3971,30 @@ fn zerotier_one_available(work_dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// A missing prerequisite skips the default lane, but an explicit
+/// privileged run must never pass with nothing tested.
+fn skip_unless_privileged_live(reason: &str) {
+    assert!(
+        !privileged_live_enabled(),
+        "LIVE LANE MISCONFIGURATION: {PRIVILEGED_LIVE_ENV}=1 but {reason}"
+    );
+    eprintln!("SKIP: {reason}");
+}
+
+fn zerotier_one_available_or_skip(work_dir: &Path) -> bool {
+    if zerotier_one_available(work_dir) {
+        return true;
+    }
+    let path = zerotier_one_binary_path(work_dir)
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    skip_unless_privileged_live(&format!(
+        "zerotier-one binary not found at {path}. Run tests/fixtures/download-zerotier.sh \
+         or set MANYTIER_ZEROTIER_ONE_BIN."
+    ));
+    false
+}
+
 /// Set up Shadow simulation data for 12-node planet simulation.
 ///
 /// Creates:
@@ -4048,11 +4011,7 @@ fn setup_shadow_data_planet_sim(work_dir: &Path) {
     let data_dir = work_dir.join("shadow-data");
     std::fs::create_dir_all(&data_dir).expect("failed to create shadow-data dir");
 
-    let target_dir = work_dir
-        .ancestors()
-        .find(|p| p.join("target").exists())
-        .expect("cannot find target directory");
-    let shadow_node_bin = target_dir.join("target/release/shadow-node");
+    let shadow_node_bin = shadow_node_binary_path(work_dir);
 
     // Generate all 12 identities: root, controller, peer1-peer10
     let all_names: Vec<String> = {
@@ -4190,67 +4149,37 @@ fn build_synthetic_pcap_bytes(zt_payload: &[u8]) -> Vec<u8> {
     writer.into_writer().into_inner()
 }
 
-fn find_pcaps_in_dir(root: &Path) -> Vec<PathBuf> {
-    let mut pcaps = Vec::new();
-    collect_host_pcaps(root, &mut pcaps);
-    pcaps.sort();
-    pcaps
-}
-
-fn run_opportunistic_pcap_diff(
-    left_host: &str,
-    left_root: &Path,
-    right_host: &str,
-    right_root: &Path,
-) {
-    let left_pcaps = find_pcaps_in_dir(left_root);
-    let right_pcaps = find_pcaps_in_dir(right_root);
-
-    if left_pcaps.is_empty() || right_pcaps.is_empty() {
-        eprintln!(
-            "[pcap-diff] No PCAP files found for {} ({}) or {} ({})",
-            left_host,
-            left_root.display(),
-            right_host,
-            right_root.display(),
-        );
-        return;
-    }
-
-    let left_packets = pcap::parse_host_pcaps(left_host, &left_pcaps)
-        .unwrap_or_else(|error| panic!("failed to parse PCAPs for {left_host}: {error}"));
-    let right_packets = pcap::parse_host_pcaps(right_host, &right_pcaps)
-        .unwrap_or_else(|error| panic!("failed to parse PCAPs for {right_host}: {error}"));
-
-    let (diffs, expected_differences) =
-        compare_packet_streams(left_host, &left_packets, right_host, &right_packets);
-    if !expected_differences.is_empty() {
-        eprintln!(
-            "[pcap-diff] Expected differences for {} vs {}:\n{}",
-            left_host,
-            right_host,
-            expected_differences.join("\n")
-        );
-    }
-    assert!(
-        diffs.is_empty(),
-        "PCAP diff found unexpected differences for {} vs {}:\n{}",
-        left_host,
-        right_host,
-        diffs.join("\n")
-    );
-    eprintln!(
-        "[pcap-diff] {} vs {} passed ({} packets vs {} packets)",
-        left_host,
-        right_host,
-        left_packets.len(),
-        right_packets.len()
-    );
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn local_api_requires_http_success() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        for (status, succeeds) in [(200, true), (204, true), (401, false), (500, false)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/network", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = [0; 4096];
+                assert!(socket.read(&mut request).unwrap() > 0);
+                write!(
+                    socket,
+                    "HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            });
+            assert_eq!(
+                local_api_call("POST", &url, "test-token", None).is_some(),
+                succeeds
+            );
+            server.join().unwrap();
+        }
+    }
 
     #[test]
     fn test_classify_official_refresh_failure_names_retry_gaps() {
@@ -4730,10 +4659,7 @@ pub mod tests {
         let shadow_test_dir =
             prepare_shadow_test_dir(&work_dir, "host-assisted-fallback-primitives");
 
-        if !zerotier_one_available(&shadow_test_dir) {
-            eprintln!(
-                "SKIP: zerotier-one binary not found. Run tests/fixtures/download-zerotier.sh first."
-            );
+        if !zerotier_one_available_or_skip(&shadow_test_dir) {
             return;
         }
 
@@ -4796,10 +4722,7 @@ pub mod tests {
 
         let shadow_test_dir = prepare_shadow_test_dir(&work_dir, "zt-startup-minimal");
 
-        if !zerotier_one_available(&shadow_test_dir) {
-            eprintln!(
-                "SKIP: zerotier-one binary not found. Run tests/fixtures/download-zerotier.sh first."
-            );
+        if !zerotier_one_available_or_skip(&shadow_test_dir) {
             return;
         }
 
@@ -4848,10 +4771,7 @@ pub mod tests {
         let shadow_test_dir = prepare_shadow_test_dir(&work_dir, "vl2-interop");
 
         // Check if zerotier-one binary is available
-        if !zerotier_one_available(&shadow_test_dir) {
-            eprintln!(
-                "SKIP: zerotier-one binary not found. Run tests/fixtures/download-zerotier.sh first."
-            );
+        if !zerotier_one_available_or_skip(&shadow_test_dir) {
             return;
         }
 
@@ -5056,7 +4976,8 @@ pub mod tests {
             "planet simulation should emit PCAPs for controller and peers"
         );
 
-        // Validate controller started and served all peers
+        // The peers join from static configs and never ask the controller for
+        // one, so this only shows the dynamic controller came up.
         let ctrl_events = validate_logs(&shadow_data, &[("controller", "controller_started")]);
         assert!(
             ctrl_events.is_empty(),
@@ -5064,39 +4985,36 @@ pub mod tests {
             ctrl_events.join("\n")
         );
 
-        // All 10 peers should have received config and gone online
-        let config_received = validate_any_log(&shadow_data, &["peer_config_received"]);
+        // vl2-peer logs vl2_network_joined, peer_config_received and peer_online
+        // unconditionally at startup. What each peer has to achieve is a VL1
+        // session and resolving its partner far enough to send the ping frame.
+        let peers: Vec<String> = (1..=10).map(|i| format!("peer{i}")).collect();
+        let expected_peer_events: Vec<(&str, &str)> = peers
+            .iter()
+            .flat_map(|peer| {
+                [
+                    (peer.as_str(), "peer_session_established"),
+                    (peer.as_str(), "vl2_ping_sent"),
+                ]
+            })
+            .collect();
+        let missing_peer_events = validate_logs(&shadow_data, &expected_peer_events);
         assert!(
-            config_received >= 10,
-            "Planet sim: expected at least 10 peer_config_received events, got {}",
-            config_received,
+            missing_peer_events.is_empty(),
+            "Planet sim: not every peer reached a VL1 session and sent its VL2 ping:\n{}",
+            missing_peer_events.join("\n")
         );
 
-        let peer_online = validate_any_log(&shadow_data, &["peer_online"]);
-        assert!(
-            peer_online >= 10,
-            "Planet sim: expected at least 10 peer_online events, got {}",
-            peer_online,
-        );
-
-        // VL2 ping success may be absent if reply path not fully wired.
-        // Log as warning rather than asserting.
-        // added (dynamic controller, 10 peers online) without blocking on it.
+        // Echo delivery is reported, not required; test_vl2_ping asserts it.
         let ping_events = validate_any_log(&shadow_data, &["vl2_ping_success"]);
         if ping_events == 0 {
             eprintln!("WARNING: 0 vl2_ping_success events (reply path may not be wired)");
         }
 
-        // Validate pings were sent
-        let sent_events = validate_any_log(&shadow_data, &["vl2_ping_sent"]);
-        assert!(
-            sent_events >= 1,
-            "Planet sim: no pings were sent (VL1 sessions may not have established)"
-        );
-
         eprintln!(
-            "Planet simulation results: {} configs received, {} peers online, {} pings sent, {} ping successes",
-            config_received, peer_online, sent_events, ping_events,
+            "Planet simulation results: {} peers sent pings, {} ping successes",
+            peers.len(),
+            ping_events,
         );
 
         let peer_groups = packet_groups_by_verb(&peer1_packets);
@@ -5122,9 +5040,8 @@ pub mod tests {
             &[
                 "node_starting",
                 "transport_bound",
-                "vl2_network_joined",
-                "peer_config_received",
-                "peer_online",
+                "peer_session_established",
+                "vl2_ping_sent",
             ],
         );
     }
@@ -5190,10 +5107,7 @@ pub mod tests {
             "manytier binary was not built"
         );
 
-        if !zerotier_one_available(&work_dir) {
-            eprintln!(
-                "SKIP: zerotier-one binary not found. Run tests/fixtures/download-zerotier.sh first."
-            );
+        if !zerotier_one_available_or_skip(&work_dir) {
             return;
         }
 
@@ -5852,13 +5766,6 @@ pub mod tests {
                 authorized
             );
         }
-
-        run_opportunistic_pcap_diff(
-            "manytier-client",
-            &client_result.artifact_root,
-            "official-zerotier-one-controller",
-            &controller_result.artifact_root,
-        );
     }
 
     /// Test: ManyTier client joins a ManyTier controller, as a bounded proxy for
@@ -6327,6 +6234,14 @@ pub mod tests {
             format_host_native_check(&client_result),
         );
 
+        assert!(
+            network_id_str.is_some(),
+            "INFRASTRUCTURE FAILURE: could not create a network via the ManyTier controller \
+             API on port {}.\nFailure category:\n{}",
+            CONTROLLER_API_PORT,
+            failure_category,
+        );
+
         // Task 2: Assert no unexpected differences in comparable evidence.
         assert!(
             evidence.unexpected_differences.is_empty(),
@@ -6354,22 +6269,10 @@ pub mod tests {
             || controller_combined.contains("frame_received")
             || controller_combined.contains("NETWORK_FRAME");
 
+        // A VL1 session alone is not a join; the client must have received a config.
         let join_evidence = client_combined.contains("vl2_network_joined")
             || client_combined.contains("dynamic_config_received")
-            || client_combined.contains("network_config_received")
-            || client_combined.contains("peer_session_established");
-
-        if !join_evidence && !data_plane_evidence {
-            // The test can still pass -- the timing window may not be enough for
-            // full join+data-plane in a 5s runtime. Log as warning not assertion.
-            eprintln!(
-                "[fallback-mt] WARNING: Neither join nor data-plane evidence found in logs.\n\
-                 This may indicate that 5s was not enough for the control-plane exchange \
-                 to complete. Consider increasing the runtime window.\n\
-                 Failure category:\n{}",
-                failure_category
-            );
-        }
+            || client_combined.contains("network_config_received");
 
         if data_plane_evidence {
             eprintln!("[fallback-mt] Data-plane traffic confirmed in host-native logs.");
@@ -6382,11 +6285,16 @@ pub mod tests {
 
         // Write the data-plane evidence section to the report.
         let tun_tap_available = host_tun_tap_available();
-        // macOS: the receiver's capture must show the echo request.
+        // Only the macOS lane captures on the tunnels, and there the receiver's
+        // capture must show the echo request. Elsewhere nothing is captured and
+        // the log evidence stands alone; say so instead of reporting a pass.
         let routed_packet_confirmed = routed_packet_evidence
             .as_ref()
-            .map(|evidence| evidence.confirmed)
-            .unwrap_or(!cfg!(target_os = "macos"));
+            .map(|evidence| evidence.confirmed);
+        let routed_packet_ok = routed_packet_confirmed.unwrap_or(!cfg!(target_os = "macos"));
+        let routed_packet_status = routed_packet_confirmed
+            .map(|confirmed| confirmed.to_string())
+            .unwrap_or_else(|| "not captured".to_string());
         let routed_packet_report = routed_packet_evidence
             .as_ref()
             .map(RoutedPacketEvidence::report)
@@ -6412,7 +6320,7 @@ pub mod tests {
             tun_tap_available,
             join_evidence,
             data_plane_evidence,
-            routed_packet_confirmed,
+            routed_packet_status,
             routed_packet_report,
             warmup_report,
         );
@@ -6422,16 +6330,25 @@ pub mod tests {
 
         eprintln!("{}", data_plane_report);
 
+        // Config delivery needs no TUN device, so every lane must prove the join.
+        assert!(
+            join_evidence,
+            "PROTOCOL FAILURE: ManyTier client 1 never received a network config from the \
+             ManyTier controller.\nFailure category:\n{}\n\nEvidence report:\n{}",
+            failure_category,
+            evidence.report(),
+        );
+
         enforce_live_data_plane_lane(
             "fallback-mt",
             tun_tap_available,
-            data_plane_evidence && routed_packet_confirmed,
+            data_plane_evidence && routed_packet_ok,
             &failure_category,
             &format!(
                 "PROTOCOL FAILURE: the privileged live lane requires fallback data-plane \
                  evidence once the peers attempt to join (log frame exchange: {}, routed-packet \
                  capture: {}).\nFailure category:\n{}",
-                data_plane_evidence, routed_packet_confirmed, failure_category
+                data_plane_evidence, routed_packet_status, failure_category
             ),
         );
 
@@ -6443,13 +6360,6 @@ pub mod tests {
         assert!(
             client_result.files.iter().any(|f| f == "evidence.txt"),
             "client artifacts missing host-native manifest"
-        );
-
-        run_opportunistic_pcap_diff(
-            "manytier-client",
-            &client_result.artifact_root,
-            "manytier-controller",
-            &controller_result.artifact_root,
         );
     }
 
@@ -6525,10 +6435,7 @@ pub mod tests {
             "manytier binary was not built"
         );
 
-        if !zerotier_one_available(&work_dir) {
-            eprintln!(
-                "SKIP: zerotier-one binary not found. Run tests/fixtures/download-zerotier.sh first."
-            );
+        if !zerotier_one_available_or_skip(&work_dir) {
             return;
         }
 
@@ -7740,6 +7647,13 @@ pub mod tests {
             base_failure_category,
             format_host_native_check(&peer_result),
         );
+        assert!(
+            network_id_str.is_some(),
+            "INFRASTRUCTURE FAILURE: could not create a network via the ManyTier controller \
+             API on port {}.\nFailure category:\n{}",
+            CONTROLLER_API_PORT,
+            base_failure_category,
+        );
 
         // Artifact contract checks.
         assert!(
@@ -7995,6 +7909,18 @@ pub mod tests {
 
         eprintln!("{}", data_plane_report);
 
+        // The controller only assigns an address while serving the member's own
+        // NETWORK_CONFIG_REQUEST, so this is the official client's join, and it
+        // needs no TUN device.
+        assert!(
+            official_assigned_ipv4.is_some(),
+            "PROTOCOL FAILURE: the ManyTier controller never assigned the official client an \
+             IPv4, so the official NETWORK_CONFIG_REQUEST was not served.\n\
+             Failure category:\n{}\n\nEvidence report:\n{}",
+            failure_category,
+            evidence.report(),
+        );
+
         enforce_live_data_plane_lane(
             "fallback-official",
             tun_tap_available,
@@ -8048,19 +7974,6 @@ pub mod tests {
                 authorized
             );
         }
-
-        run_opportunistic_pcap_diff(
-            "manytier-mixed-peer",
-            &peer_result.artifact_root,
-            "manytier-controller",
-            &controller_result.artifact_root,
-        );
-        run_opportunistic_pcap_diff(
-            "official-zerotier-one-client",
-            &official_result.artifact_root,
-            "manytier-controller",
-            &controller_result.artifact_root,
-        );
     }
 
     /// Test: a real official zerotier-one client accepts a ManyTier-issued
@@ -8108,10 +8021,7 @@ pub mod tests {
             .expect("cargo build failed");
         assert!(status.success(), "Failed to build manytier");
 
-        if !zerotier_one_available(&work_dir) {
-            eprintln!(
-                "SKIP: zerotier-one binary not found. Run tests/fixtures/download-zerotier.sh first."
-            );
+        if !zerotier_one_available_or_skip(&work_dir) {
             return;
         }
 
@@ -8431,17 +8341,14 @@ pub mod tests {
             .expect("cargo build failed");
         assert!(status.success(), "Failed to build manytier");
 
-        if !zerotier_one_available(&work_dir) {
-            eprintln!(
-                "SKIP: zerotier-one binary not found. Run tests/fixtures/download-zerotier.sh first."
-            );
+        if !zerotier_one_available_or_skip(&work_dir) {
             return;
         }
 
         if !host_tun_tap_available() {
-            eprintln!(
-                "SKIP: this environment cannot create a real TUN device (needs CAP_NET_ADMIN + \
-                 /dev/net/tun). Run via tests/shadow/run-privileged-live-docker.sh."
+            skip_unless_privileged_live(
+                "this environment cannot create a real TUN device (needs CAP_NET_ADMIN + \
+                 /dev/net/tun). Run via tests/shadow/run-privileged-live-docker.sh.",
             );
             return;
         }

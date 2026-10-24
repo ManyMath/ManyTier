@@ -54,6 +54,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# Fail closed if Git cannot establish which content belongs to this checkout.
+if [[ "$(git -C "$ROOT" rev-parse --show-toplevel)" != "$ROOT" ]]; then
+  echo "Cleanup requires the repository root checkout." >&2
+  exit 1
+fi
+
 artifact_parent="$(manytier_validation_artifact_parent)"
 scratch_root="$(manytier_validation_scratch_root)"
 fixture_root="$(manytier_validation_fixture_root)"
@@ -64,7 +70,7 @@ declare -a CANDIDATES=()
 should_keep() {
   local candidate="$1"
   local keep
-  for keep in "${KEEP_PATHS[@]}"; do
+  for keep in "${KEEP_PATHS[@]+"${KEEP_PATHS[@]}"}"; do
     if [[ "$candidate" == "$keep" ]]; then
       return 0
     fi
@@ -72,9 +78,32 @@ should_keep() {
   return 1
 }
 
+# A path with git-tracked content (e.g. the workstation baseline under
+# tests/shadow/artifacts/verify-27-01-workstation/) is never a candidate.
+is_tracked() {
+  local tracked
+  if ! tracked="$(git -C "$ROOT" ls-files -- "$1")"; then
+    echo "Cannot inspect Git index; refusing cleanup." >&2
+    exit 1
+  fi
+  [[ -n "$tracked" ]]
+}
+
 append_candidate() {
   local candidate="$1"
   if [[ -e "$candidate" || -L "$candidate" ]]; then
+    # Resolve the parent, not a final symlink: rm removes the link itself.
+    local canonical_parent
+    canonical_parent="$(cd "$(dirname "$candidate")" && pwd -P)"
+    if [[ "$canonical_parent/" != "$ROOT/"* ]]; then
+      echo "Refusing cleanup outside the repository: $candidate" >&2
+      exit 1
+    fi
+    candidate="$canonical_parent/$(basename "$candidate")"
+    if is_tracked "$candidate"; then
+      echo "keeping tracked path: $candidate" >&2
+      return
+    fi
     CANDIDATES+=("$candidate")
   fi
 }

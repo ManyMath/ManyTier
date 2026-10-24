@@ -6,6 +6,7 @@ cd "$ROOT"
 
 # shellcheck source=tests/shadow/validation-paths.sh
 source "$ROOT/tests/shadow/validation-paths.sh"
+manytier_validation_require_node
 
 DIRECTION="manytier-client-official-controller"
 BASELINE_JSON="${MANYTIER_PORTABLE_BASELINE_JSON:-}"
@@ -85,7 +86,7 @@ if [[ "$CLASSIFICATION" != "ready" ]]; then
 - classification: environment
 - portable_preflight_report: $PORTABLE_PREFLIGHT_MD
 - note: $NOTE
-- hosted_policy: Hosted official-network execution remains deferred for v1.7.
+- hosted_policy: Hosted official-network execution is out of scope for the self-hosted lanes (see tests/shadow/run-hosted-official-validation.sh).
 
 ## Result
 

@@ -208,3 +208,12 @@ manytier_validation_recommended_official_bin() {
 manytier_validation_timestamp() {
   date -u +%Y%m%dT%H%M%SZ
 }
+
+# The JSON reports are written with node; fail before any probing starts.
+manytier_validation_require_node() {
+  if ! command -v node >/dev/null 2>&1; then
+    echo "$(basename "$0"): node (Node.js) is required to write the JSON report." >&2
+    echo "Install it first, e.g. 'apt-get install nodejs'." >&2
+    exit 1
+  fi
+}

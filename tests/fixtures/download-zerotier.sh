@@ -15,6 +15,7 @@ ARCH="${MANYTIER_ZEROTIER_ONE_ARCH:-amd64}"
 OUTPUT_DIR=""
 OUTPUT=""
 LEGACY_OUTPUT_DIR=""
+VERSION_FLAG=""
 
 usage() {
     cat <<EOF
@@ -34,6 +35,7 @@ while [ "$#" -gt 0 ]; do
     case "$1" in
         --version)
             VERSION="$2"
+            VERSION_FLAG=1
             shift 2
             ;;
         --arch)
@@ -68,10 +70,12 @@ done
 if [ -z "$OUTPUT" ]; then
     DEFAULT_OUTPUT_DIR="$(manytier_validation_repo_relative "$(manytier_validation_fixture_root)")"
     OUTPUT_DIR="${OUTPUT_DIR:-${LEGACY_OUTPUT_DIR:-$DEFAULT_OUTPUT_DIR}}"
-    if [ "$VERSION" = "$DEFAULT_VERSION" ] && [ -z "$LEGACY_OUTPUT_DIR" ] && [ -z "${MANYTIER_ZEROTIER_ONE_VERSION:-}" ]; then
-        OUTPUT="$OUTPUT_DIR/zerotier-one"
-    else
+    # Only an explicit --version keeps a side-by-side copy; everything else
+    # fills the zerotier-one path the harness and probe-environment.sh use.
+    if [ -n "$VERSION_FLAG" ] && [ "$VERSION" != "$DEFAULT_VERSION" ]; then
         OUTPUT="$OUTPUT_DIR/zerotier-one-$VERSION"
+    else
+        OUTPUT="$OUTPUT_DIR/zerotier-one"
     fi
 fi
 
@@ -79,7 +83,7 @@ OUTPUT="$(manytier_validation_resolve_path "$OUTPUT")"
 mkdir -p "$(dirname "$OUTPUT")"
 
 if [ -f "$OUTPUT" ]; then
-    echo "zerotier-one ${VERSION} already exists at $OUTPUT"
+    echo "$OUTPUT already exists; remove it to download zerotier-one ${VERSION}"
     exit 0
 fi
 
@@ -92,7 +96,7 @@ curl -fsSL "$URL" -o "$TEMP/zt.deb"
 
 cd "$TEMP"
 ar x zt.deb
-tar xf data.tar.* ./usr/sbin/zerotier-one 2>/dev/null || tar xf data.tar.* ./usr/sbin/zerotier-one
+tar xf data.tar.* ./usr/sbin/zerotier-one 2>/dev/null || tar xf data.tar.* usr/sbin/zerotier-one
 cp usr/sbin/zerotier-one "$OUTPUT"
 chmod +x "$OUTPUT"
 

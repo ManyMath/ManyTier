@@ -6,6 +6,7 @@ cd "$ROOT"
 
 # shellcheck source=tests/shadow/validation-paths.sh
 source "$ROOT/tests/shadow/validation-paths.sh"
+manytier_validation_require_node
 
 TIMESTAMP="$(manytier_validation_timestamp)"
 if [[ -n "${MANYTIER_SELF_HOSTED_PREFLIGHT_ARTIFACT_ROOT:-}" ]]; then
@@ -144,7 +145,7 @@ const data = {
     path: maybe(process.env.SHADOW_BIN),
     version: maybe(process.env.SHADOW_VERSION),
   },
-  policy: 'Hosted official-network execution remains out of scope for v1.7.',
+  policy: 'Hosted official-network execution is out of scope for the self-hosted lanes (see tests/shadow/run-hosted-official-validation.sh).',
 };
 
 fs.writeFileSync(process.env.REPORT_JSON, `${JSON.stringify(data, null, 2)}\n`);
@@ -196,8 +197,9 @@ Interpretation:
 
 ## Policy Guardrail
 
-Hosted official-network execution remains out of scope for v1.7. This report only selects between
-the current workstation's self-hosted options.
+Hosted official-network execution is out of scope for the self-hosted lanes (see
+tests/shadow/run-hosted-official-validation.sh). This report only selects between the current
+workstation's self-hosted options.
 EOF
 
 printf '%s\n' "$REPORT_MD"

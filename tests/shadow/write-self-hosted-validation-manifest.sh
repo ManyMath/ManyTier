@@ -6,6 +6,7 @@ cd "$ROOT"
 
 # shellcheck source=tests/shadow/validation-paths.sh
 source "$ROOT/tests/shadow/validation-paths.sh"
+manytier_validation_require_node
 
 ARTIFACT_ROOT="${MANYTIER_ARTIFACT_ROOT:-}"
 
@@ -128,7 +129,7 @@ PORTABLE_PREFLIGHT_MD="${MANYTIER_PORTABLE_PREFLIGHT_REPORT_MD:-}"
 if [[ -z "$PORTABLE_PREFLIGHT_MD" && -n "$PORTABLE_PREFLIGHT_JSON" ]]; then
   PORTABLE_PREFLIGHT_MD="${PORTABLE_PREFLIGHT_JSON%.json}.md"
 fi
-POLICY_NOTE="Hosted official-network execution remains deferred for v1.7."
+POLICY_NOTE="Hosted official-network execution is out of scope for the self-hosted lanes (see tests/shadow/run-hosted-official-validation.sh)."
 
 M2O_REPORT="$ARTIFACT_ROOT/tool-parity-manytier-client-official-controller.md"
 O2M_REPORT="$ARTIFACT_ROOT/tool-parity-official-client-manytier-controller.md"
