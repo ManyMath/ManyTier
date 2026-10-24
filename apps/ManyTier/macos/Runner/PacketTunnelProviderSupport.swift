@@ -96,8 +96,29 @@ typealias PacketTunnelNetworkSettingsApplier = (
 typealias PacketTunnelPacketWriter = (Data, NSNumber) -> Bool
 
 final class PacketTunnelProviderRuntime {
-  private(set) var activeInterfaceId: String?
+  /// Packets held for the app between drains; older ones are dropped
+  /// beyond this so a stalled app cannot grow the extension without bound.
+  static let maxQueuedOutboundPackets = 1024
+
+  // `receivePacketFlowPackets` runs on the packet flow's queue while
+  // `handleAppMessage`/`stop` run on the provider's XPC queue, so the
+  // interface id and the queue are only touched under the lock.
+  private let stateLock = NSLock()
+  private var activeInterfaceIdStorage: String?
   private var outboundPackets: [PacketTunnelOutboundPacket] = []
+
+  private(set) var activeInterfaceId: String? {
+    get {
+      stateLock.lock()
+      defer { stateLock.unlock() }
+      return activeInterfaceIdStorage
+    }
+    set {
+      stateLock.lock()
+      defer { stateLock.unlock() }
+      activeInterfaceIdStorage = newValue
+    }
+  }
 
   func start(
     options: [String: NSObject]?,
@@ -150,7 +171,9 @@ final class PacketTunnelProviderRuntime {
   }
 
   func receivePacketFlowPackets(_ packets: [Data], protocols: [NSNumber]) {
-    guard activeInterfaceId != nil else {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    guard activeInterfaceIdStorage != nil else {
       return
     }
     for (packet, protocolFamily) in zip(packets, protocols) where !packet.isEmpty {
@@ -159,10 +182,16 @@ final class PacketTunnelProviderRuntime {
         protocolFamily: protocolFamily
       ))
     }
+    let overflow = outboundPackets.count - Self.maxQueuedOutboundPackets
+    if overflow > 0 {
+      outboundPackets.removeFirst(overflow)
+    }
   }
 
   func stop() {
-    activeInterfaceId = nil
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    activeInterfaceIdStorage = nil
     outboundPackets.removeAll()
   }
 
@@ -193,17 +222,19 @@ final class PacketTunnelProviderRuntime {
   }
 
   private func handleDrain(_ payload: PacketTunnelDrainPayload) throws -> Data {
-    guard activeInterfaceId == payload.interfaceId else {
+    stateLock.lock()
+    guard activeInterfaceIdStorage == payload.interfaceId else {
+      stateLock.unlock()
       throw PacketTunnelProviderRuntimeError.inactiveInterface(payload.interfaceId)
     }
     let packets = outboundPackets
-    let response = try PacketTunnelDrainResponse(
+    outboundPackets.removeAll()
+    stateLock.unlock()
+    return try PacketTunnelDrainResponse(
       interfaceId: payload.interfaceId,
       networkIdHex: payload.networkIdHex,
       packets: packets
     ).data()
-    outboundPackets.removeAll()
-    return response
   }
 }
 

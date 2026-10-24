@@ -6,6 +6,12 @@
 	     manytier data dir (~/.manytier) and talks to the daemon on localhost. -->
 	<key>com.apple.security.app-sandbox</key>
 	<false/>
+	<!-- Required to save and start the PacketTunnel extension's
+	     configuration (NETunnelProviderManager). -->
+	<key>com.apple.developer.networking.networkextension</key>
+	<array>
+		<string>packet-tunnel-provider</string>
+	</array>
 	<key>com.apple.security.network.client</key>
 	<true/>
 </dict>

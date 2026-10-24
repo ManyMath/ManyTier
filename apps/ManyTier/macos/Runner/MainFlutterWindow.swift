@@ -300,6 +300,28 @@ final class NetworkExtensionPacketTunnelManagerStore: PacketTunnelManagerStore {
   }
 }
 
+/// Main-queue one-shot completion shared by status, synchronous errors and timeout.
+/// Mark completed before cancellation, since stop may synchronously notify observers.
+final class PacketTunnelStartCompletion {
+  private var finished = false
+  private let cleanup: () -> Void
+  private let completion: (Error?) -> Void
+
+  init(cleanup: @escaping () -> Void, completion: @escaping (Error?) -> Void) {
+    self.cleanup = cleanup
+    self.completion = completion
+  }
+
+  func finish(_ error: Error?, stopping: (() -> Void)? = nil) {
+    precondition(Thread.isMainThread)
+    guard !finished else { return }
+    finished = true
+    cleanup()
+    stopping?()
+    completion(error)
+  }
+}
+
 final class NetworkExtensionPacketTunnelManager: PacketTunnelManager {
   init(manager: NETunnelProviderManager) {
     self.manager = manager
@@ -307,15 +329,60 @@ final class NetworkExtensionPacketTunnelManager: PacketTunnelManager {
 
   private let manager: NETunnelProviderManager
 
+  /// How long a tunnel may stay in `connecting` before start is failed.
+  static let startTimeout: TimeInterval = 15
+
   func start(
     options: [String: NSObject],
     completion: @escaping (Error?) -> Void
   ) {
+    // All completion state and NEVPN operations are confined to the main queue.
+    if !Thread.isMainThread {
+      DispatchQueue.main.async { self.start(options: options, completion: completion) }
+      return
+    }
+    // startVPNTunnel only queues the request; provider messages require connected.
+    let connection = manager.connection
+    var observer: NSObjectProtocol?
+    let waiter = PacketTunnelStartCompletion(cleanup: {
+      if let observer {
+        NotificationCenter.default.removeObserver(observer)
+      }
+    }, completion: completion)
+    observer = NotificationCenter.default.addObserver(
+      forName: .NEVPNStatusDidChange,
+      object: connection,
+      queue: .main
+    ) { _ in
+      switch connection.status {
+      case .connected:
+        waiter.finish(nil)
+      case .disconnected, .invalid:
+        waiter.finish(VirtualNetworkAdapterError(
+          code: "start_failed",
+          message: "The macOS virtual network tunnel stopped before it connected.",
+          details: nil
+        ))
+      default:
+        break
+      }
+    }
     do {
-      try manager.connection.startVPNTunnel(options: options)
-      completion(nil)
+      try connection.startVPNTunnel(options: options)
     } catch {
-      completion(error)
+      waiter.finish(error)
+      return
+    }
+    if connection.status == .connected {
+      waiter.finish(nil)
+      return
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.startTimeout) {
+      waiter.finish(VirtualNetworkAdapterError(
+        code: "start_timeout",
+        message: "The macOS virtual network tunnel did not connect in time.",
+        details: nil
+      ), stopping: { connection.stopVPNTunnel() })
     }
   }
 
@@ -333,6 +400,21 @@ final class NetworkExtensionPacketTunnelManager: PacketTunnelManager {
     }
     do {
       try session.sendProviderMessage(data) { response in
+        // The provider reports a failure as `{"error": ...}` response data
+        // (PacketTunnelProviderRuntime.responseData) because the XPC reply
+        // has no error channel of its own.
+        if let response,
+          let object = try? JSONSerialization.jsonObject(with: response),
+          let dictionary = object as? [String: Any],
+          let message = dictionary["error"] as? String
+        {
+          completion(.failure(VirtualNetworkAdapterError(
+            code: "provider_error",
+            message: message,
+            details: nil
+          )))
+          return
+        }
         completion(.success(response))
       }
     } catch {

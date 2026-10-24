@@ -544,6 +544,82 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual((emptyResponse["packets"] as? [[String: Any]])?.count, 0)
   }
 
+  @MainActor
+  func testTunnelTimeoutCancelsOnlyAnUnfinishedStart() {
+    var completions = 0
+    var cancellations = 0
+    var cleanups = 0
+    let error = NSError(domain: "test", code: 1)
+    let pending = PacketTunnelStartCompletion(cleanup: { cleanups += 1 }) { result in
+      completions += 1
+      XCTAssertNotNil(result)
+    }
+    pending.finish(error, stopping: { cancellations += 1 })
+    pending.finish(nil) // Late connected notification must not complete again.
+    pending.finish(error, stopping: { cancellations += 1 })
+    XCTAssertEqual(completions, 1)
+    XCTAssertEqual(cancellations, 1)
+    XCTAssertEqual(cleanups, 1)
+
+    let connected = PacketTunnelStartCompletion(cleanup: {}) { result in
+      completions += 1
+      XCTAssertNil(result)
+    }
+    connected.finish(nil)
+    connected.finish(error, stopping: { cancellations += 1 })
+    XCTAssertEqual(completions, 2)
+    XCTAssertEqual(cancellations, 1) // A stale timeout cannot stop a live tunnel.
+  }
+
+  func testPacketTunnelProviderRuntimeBoundsQueuedPackets() throws {
+    let runtime = PacketTunnelProviderRuntime()
+    try startRuntime(runtime)
+    let count = PacketTunnelProviderRuntime.maxQueuedOutboundPackets + 20
+    runtime.receivePacketFlowPackets(
+      (0..<count).map { Data([0x45, UInt8($0 % 256), 0, 20]) },
+      protocols: Array(repeating: NSNumber(value: AF_INET), count: count)
+    )
+    let drain = try PacketTunnelProviderMessage.drain(
+      interfaceId: "zt00000100da4a", networkIdHex: "8056c2e21c000001"
+    ).data()
+    guard case .success(let data?) = runtime.handleAppMessage(drain, writePacket: { _, _ in false }) else {
+      return XCTFail("Expected bounded queue drain")
+    }
+    let packets = dictionary(from: data)["packets"] as? [[String: Any]]
+    XCTAssertEqual(packets?.count, PacketTunnelProviderRuntime.maxQueuedOutboundPackets)
+    XCTAssertEqual(packets?.first?["packet"] as? [Int], [0x45, 20, 0, 20])
+  }
+
+  func testPacketTunnelProviderRuntimeSerializesConcurrentEnqueueAndDrain() throws {
+    let runtime = PacketTunnelProviderRuntime()
+    try startRuntime(runtime)
+    let drain = try PacketTunnelProviderMessage.drain(
+      interfaceId: "zt00000100da4a", networkIdHex: "8056c2e21c000001"
+    ).data()
+    let countLock = NSLock()
+    var drained = 0
+    let collect: () -> Void = {
+      guard case .success(let data?) = runtime.handleAppMessage(drain, writePacket: { _, _ in false }) else {
+        return XCTFail("Expected concurrent drain success")
+      }
+      let packets = dictionary(from: data)["packets"] as? [[String: Any]]
+      countLock.lock()
+      drained += packets?.count ?? 0
+      countLock.unlock()
+    }
+    DispatchQueue.concurrentPerform(iterations: 512) { index in
+      if index % 2 == 0 {
+        runtime.receivePacketFlowPackets([Data([0x45, 0, 0, 20])], protocols: [NSNumber(value: AF_INET)])
+      } else {
+        collect()
+      }
+    }
+    collect()
+    XCTAssertEqual(drained, 256)
+    runtime.stop()
+    XCTAssertNil(runtime.activeInterfaceId)
+  }
+
   func testPacketTunnelProviderRuntimeStopClearsPacketFlowReadBuffer() throws {
     let runtime = PacketTunnelProviderRuntime()
     try startRuntime(runtime)
