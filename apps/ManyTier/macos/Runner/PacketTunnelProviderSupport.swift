@@ -68,6 +68,7 @@ enum PacketTunnelProviderRuntimeError: Error, LocalizedError, Equatable {
   case unsupportedPacketProtocol
   case packetWriteFailed
   case providerUnavailable
+  case startCancelled
 
   var errorDescription: String? {
     switch self {
@@ -85,6 +86,8 @@ enum PacketTunnelProviderRuntimeError: Error, LocalizedError, Equatable {
       return "Packet tunnel packet flow rejected the packet."
     case .providerUnavailable:
       return "Packet tunnel provider is unavailable."
+    case .startCancelled:
+      return "Packet tunnel start was stopped or superseded."
     }
   }
 }
@@ -107,17 +110,17 @@ final class PacketTunnelProviderRuntime {
   private var activeInterfaceIdStorage: String?
   private var outboundPackets: [PacketTunnelOutboundPacket] = []
 
-  private(set) var activeInterfaceId: String? {
-    get {
-      stateLock.lock()
-      defer { stateLock.unlock() }
-      return activeInterfaceIdStorage
-    }
-    set {
-      stateLock.lock()
-      defer { stateLock.unlock() }
-      activeInterfaceIdStorage = newValue
-    }
+  // One current token, with no history or wrapping generation counter. A held
+  // settings callback owns its token; all token state uses stateLock too.
+  private final class PendingStart {
+    var completed = false
+  }
+  private var pendingStart: PendingStart?
+
+  var activeInterfaceId: String? {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return activeInterfaceIdStorage
   }
 
   func start(
@@ -137,13 +140,36 @@ final class PacketTunnelProviderRuntime {
         return
       }
       let settings = try payload.networkSettings()
+      let pending = PendingStart()
+      stateLock.lock()
+      pendingStart = pending
+      stateLock.unlock()
+
       applySettings(settings) { [weak self] error in
-        if let error {
-          completion(error)
+        guard let self else {
+          completion(PacketTunnelProviderRuntimeError.providerUnavailable)
           return
         }
-        self?.activeInterfaceId = payload.interfaceName
-        completion(nil)
+        self.stateLock.lock()
+        guard !pending.completed else {
+          self.stateLock.unlock()
+          return
+        }
+        pending.completed = true
+        let result: Error?
+        if self.pendingStart === pending {
+          self.pendingStart = nil
+          if error == nil {
+            self.activeInterfaceIdStorage = payload.interfaceName
+          }
+          result = error
+        } else {
+          result = PacketTunnelProviderRuntimeError.startCancelled
+        }
+        self.stateLock.unlock()
+        // In particular, stale success must not start the provider's read loop.
+        // Callers may reenter the runtime, so never invoke them under the lock.
+        completion(result)
       }
     } catch {
       completion(error)
@@ -191,6 +217,7 @@ final class PacketTunnelProviderRuntime {
   func stop() {
     stateLock.lock()
     defer { stateLock.unlock() }
+    pendingStart = nil
     activeInterfaceIdStorage = nil
     outboundPackets.removeAll()
   }

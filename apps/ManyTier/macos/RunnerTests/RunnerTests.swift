@@ -474,6 +474,121 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(appliedSettings?.ipv4Settings?.addresses, ["10.147.20.7"])
   }
 
+  func testPacketTunnelProviderRuntimeRejectsSettingsCompletionAfterStop() throws {
+    let runtime = PacketTunnelProviderRuntime()
+    let message = try PacketTunnelProviderMessage.create(fullRequest()).data()
+    var settingsCompletion: ((Error?) -> Void)?
+    var results: [Error?] = []
+    var readLoopStarts = 0
+    runtime.start(
+      options: ["manytierMessage": message as NSData],
+      applySettings: { _, completion in settingsCompletion = completion }
+    ) { error in
+      // Mirrors the provider's success-only read-loop gate, without packetFlow.
+      if error == nil { readLoopStarts += 1 }
+      results.append(error)
+      XCTAssertNil(runtime.activeInterfaceId) // Also checks callback lock reentry.
+    }
+    XCTAssertTrue(results.isEmpty)
+    runtime.stop()
+    let finishSettings = try XCTUnwrap(settingsCompletion)
+    finishSettings(nil)
+
+    XCTAssertNil(runtime.activeInterfaceId)
+    XCTAssertEqual(results.count, 1)
+    XCTAssertEqual(
+      (results.first ?? nil) as? PacketTunnelProviderRuntimeError, .startCancelled
+    )
+    XCTAssertEqual(readLoopStarts, 0)
+    finishSettings(nil)
+    XCTAssertEqual(results.count, 1)
+    XCTAssertNil(runtime.activeInterfaceId)
+  }
+
+  func testPacketTunnelProviderRuntimeRejectsSupersededSettingsCompletion() throws {
+    // Exercise an old callback both while the new start is pending and after
+    // the new start has activated its different interface.
+    for completeOlderFirst in [true, false] {
+      let runtime = PacketTunnelProviderRuntime()
+      let oldMessage = try PacketTunnelProviderMessage.create(fullRequest()).data()
+      let newMessage = try PacketTunnelProviderMessage.create(
+        fullRequest(interfaceName: "zt-new")
+      ).data()
+      var oldSettingsCompletion: ((Error?) -> Void)?
+      var newSettingsCompletion: ((Error?) -> Void)?
+      var oldResults: [Error?] = []
+      var newResults: [Error?] = []
+      runtime.start(
+        options: ["manytierMessage": oldMessage as NSData],
+        applySettings: { _, completion in oldSettingsCompletion = completion }
+      ) { oldResults.append($0) }
+      runtime.start(
+        options: ["manytierMessage": newMessage as NSData],
+        applySettings: { _, completion in newSettingsCompletion = completion }
+      ) { error in
+        newResults.append(error)
+        XCTAssertEqual(runtime.activeInterfaceId, "zt-new")
+      }
+      let finishOld = try XCTUnwrap(oldSettingsCompletion)
+      let finishNew = try XCTUnwrap(newSettingsCompletion)
+      if completeOlderFirst {
+        finishOld(nil)
+        XCTAssertNil(runtime.activeInterfaceId)
+        XCTAssertTrue(newResults.isEmpty)
+        finishNew(nil)
+      } else {
+        finishNew(nil)
+        finishOld(nil)
+      }
+      XCTAssertEqual(oldResults.count, 1)
+      XCTAssertEqual(
+        (oldResults.first ?? nil) as? PacketTunnelProviderRuntimeError, .startCancelled
+      )
+      XCTAssertEqual(newResults.count, 1)
+      XCTAssertNil(newResults.first ?? nil)
+      XCTAssertEqual(runtime.activeInterfaceId, "zt-new")
+      finishOld(nil)
+      finishNew(nil)
+      XCTAssertEqual(oldResults.count, 1)
+      XCTAssertEqual(newResults.count, 1)
+      XCTAssertEqual(runtime.activeInterfaceId, "zt-new")
+    }
+  }
+
+  func testPacketTunnelProviderRuntimePreservesSettingsErrorAndAllowsRetry() throws {
+    let runtime = PacketTunnelProviderRuntime()
+    try startRuntime(runtime)
+    let message = try PacketTunnelProviderMessage.create(
+      fullRequest(interfaceName: "zt-new")
+    ).data()
+    let settingsError = NSError(domain: "test.settings", code: 42)
+    var settingsCompletion: ((Error?) -> Void)?
+    var completions = 0
+    runtime.start(
+      options: ["manytierMessage": message as NSData],
+      applySettings: { _, completion in settingsCompletion = completion }
+    ) { error in
+      completions += 1
+      XCTAssertTrue((error as NSError?) === settingsError)
+      XCTAssertEqual(runtime.activeInterfaceId, "zt00000100da4a")
+    }
+    let finishSettings = try XCTUnwrap(settingsCompletion)
+    finishSettings(settingsError)
+    XCTAssertEqual(completions, 1)
+    XCTAssertEqual(runtime.activeInterfaceId, "zt00000100da4a")
+
+    let retryError = waitForRuntimeStart(
+      runtime,
+      options: ["manytierMessage": message as NSData],
+      applySettings: { _, completion in completion(nil) }
+    )
+    XCTAssertNil(retryError)
+    XCTAssertEqual(runtime.activeInterfaceId, "zt-new")
+    finishSettings(nil)
+    XCTAssertEqual(completions, 1)
+    XCTAssertEqual(runtime.activeInterfaceId, "zt-new")
+  }
+
   func testPacketTunnelProviderRuntimeWritesAppPacketsToPacketFlow() throws {
     let runtime = PacketTunnelProviderRuntime()
     try startRuntime(runtime)
@@ -685,10 +800,10 @@ class RunnerTests: XCTestCase {
 
 }
 
-private func fullRequest() -> VirtualNetworkRequest {
+private func fullRequest(interfaceName: String = "zt00000100da4a") -> VirtualNetworkRequest {
   VirtualNetworkRequest(arguments: [
     "networkIdHex": "8056c2e21c000001",
-    "interfaceName": "zt00000100da4a",
+    "interfaceName": interfaceName,
     "nodeAddress": FlutterStandardTypedData(bytes: Data([0xfa, 0xa9, 0x00, 0xda, 0x4a])),
     "dictData": FlutterStandardTypedData(bytes: Data([1, 2, 3])),
     "mtu": NSNumber(value: 1280),
