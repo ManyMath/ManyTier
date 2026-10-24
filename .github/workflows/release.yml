@@ -36,12 +36,9 @@ jobs:
           - os: macos-latest
             target: aarch64-apple-darwin
             archive_ext: tar.gz
-          - os: macos-13
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             archive_ext: tar.gz
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            archive_ext: zip
     runs-on: ${{ matrix.os }}
     steps:
       - name: Validate the explicit release tag
@@ -50,15 +47,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.release_tag }}
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.94.0
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }} -p zerotier-cli
 
-      - name: Package (unix)
-        if: runner.os != 'Windows'
+      - name: Package
         shell: bash
         run: |
           set -euo pipefail
@@ -70,26 +67,12 @@ jobs:
           tar czf "${out}.tar.gz" "$out"
           shasum -a 256 "${out}.tar.gz" > "${out}.tar.gz.sha256"
 
-      - name: Package (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $version = "${env:RELEASE_TAG}".TrimStart("v")
-          $out = "manytier-$version-${{ matrix.target }}"
-          New-Item -ItemType Directory -Path $out | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/manytier.exe" -Destination $out
-          Copy-Item README.md, LICENSE -Destination $out -ErrorAction SilentlyContinue
-          Compress-Archive -Path $out -DestinationPath "$out.zip"
-          Get-FileHash "$out.zip" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $out.zip" } | Out-File -Encoding ascii "$out.zip.sha256"
-
       - uses: actions/upload-artifact@v4
         with:
           name: manytier-${{ matrix.target }}
           path: |
             manytier-*.tar.gz
             manytier-*.tar.gz.sha256
-            manytier-*.zip
-            manytier-*.zip.sha256
           retention-days: 90
 
   publish:

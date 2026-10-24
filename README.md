@@ -26,17 +26,15 @@ explicitly scoped. Not affiliated with or endorsed by ZeroTier, Inc.
 
 ## Install
 
-**Download a release binary** (Linux/macOS/Windows, no Rust toolchain needed):
-see the [releases page](https://git.manymath.com/sneurlax/manytier/releases)
-(or [GitHub releases](https://github.com/sneurlax/manytier/releases) for
-macOS/Windows builds), download the archive for your platform, verify it
-against the accompanying `.sha256` file, and extract the `manytier` binary
-onto your `PATH`.
+Source and CI candidates currently target Linux/macOS. The native service has
+no Windows TUN backend. Private Gitea candidate artifacts are not public download
+endpoints; public mirroring and releases are owner-operated. See
+[release preparation](docs/RELEASING.md).
 
-**Or build from source**: requires Rust 1.85.1 or newer:
+**Build from source** using the pinned Rust 1.94.0 toolchain:
 
 ```bash
-cargo build --release
+cargo build --release --locked
 # the binary is `manytier`
 ./target/release/manytier --help
 ```
@@ -59,7 +57,8 @@ Run a node:
 # generate an identity and start the service (REST API on localhost:9993/tcp)
 manytier service --data-dir ~/.manytier
 
-# in another shell
+# in another shell; token discovery reads authtoken.secret here
+cd ~/.manytier
 manytier status
 manytier join <16-hex-network-id>
 manytier listnetworks
@@ -94,10 +93,12 @@ manytier orbit <moon-id>
 ## Testing
 
 ```bash
-cargo fmt --check
-cargo clippy --all-targets
-cargo test
-cargo check --target wasm32-unknown-unknown -p zerotier-crypto -p zerotier-protocol -p zerotier-node --no-default-features
+cargo fmt --all --check
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked --all
+python3 tests/shadow/test_cleanup.py
+cargo check --locked --target wasm32-unknown-unknown -p zerotier-crypto -p zerotier-protocol -p zerotier-node --no-default-features
+cargo check --locked --target wasm32-wasip1 -p zerotier-crypto -p zerotier-protocol -p zerotier-node --no-default-features
 ```
 
 Protocol behavior is additionally validated in network simulation and against
