@@ -209,6 +209,125 @@ void main() {
       );
     });
 
+    test('new and legacy POSIX identities are owner-only', () async {
+      if (Platform.isWindows) return;
+      final dir = await Directory.systemTemp.createTemp(
+        'manytier-private-test',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final config = EmbeddedNodeRuntimeConfig(dataDir: dir.path);
+      final loader = IoEmbeddedNodeRuntimeLoader(
+        identitySecretGenerator: ({String? libraryPath}) =>
+            'abcde12345:0:public:secret',
+      );
+      await loader.loadIdentitySecret(config);
+      final file = File('${dir.path}/identity.secret');
+      expect((await file.stat()).mode & 0x1ff, 0x180);
+      final chmod = await Process.run('chmod', ['644', file.path]);
+      expect(chmod.exitCode, 0);
+      await loader.loadIdentitySecret(config);
+      expect((await file.stat()).mode & 0x1ff, 0x180);
+      expect((await dir.list().toList()).whereType<Directory>(), isEmpty);
+    });
+
+    test('permission failure leaves no secret or staging directory', () async {
+      final dir = await Directory.systemTemp.createTemp(
+        'manytier-private-test',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final loader = IoEmbeddedNodeRuntimeLoader(
+        identitySecretGenerator: ({String? libraryPath}) =>
+            'abcde12345:0:public:secret',
+        setIdentityPermissions: (_, _) =>
+            throw const FileSystemException('injected permission failure'),
+      );
+      await expectLater(
+        loader.loadIdentitySecret(EmbeddedNodeRuntimeConfig(dataDir: dir.path)),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await dir.list().toList(), isEmpty);
+    });
+
+    test('file permission failure leaves no installed secret', () async {
+      final dir = await Directory.systemTemp.createTemp(
+        'manytier-private-test',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      var permissionCalls = 0;
+      final loader = IoEmbeddedNodeRuntimeLoader(
+        identitySecretGenerator: ({String? libraryPath}) =>
+            'abcde12345:0:public:secret',
+        setIdentityPermissions: (path, mode) {
+          permissionCalls++;
+          if (permissionCalls == 2) {
+            expect(File(path).readAsBytesSync(), isEmpty);
+            throw const FileSystemException('injected file chmod failure');
+          }
+        },
+      );
+      await expectLater(
+        loader.loadIdentitySecret(EmbeddedNodeRuntimeConfig(dataDir: dir.path)),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(permissionCalls, 2);
+      expect(await dir.list().toList(), isEmpty);
+    });
+
+    test(
+      'concurrent identity creation is never overwritten on POSIX',
+      () async {
+        if (Platform.isWindows) return;
+        final dir = await Directory.systemTemp.createTemp(
+          'manytier-private-test',
+        );
+        addTearDown(() => dir.delete(recursive: true));
+        final destination = File('${dir.path}/identity.secret');
+        final loader = IoEmbeddedNodeRuntimeLoader(
+          identitySecretGenerator: ({String? libraryPath}) =>
+              'abcde12345:0:public:new-secret',
+          setIdentityPermissions: (path, mode) {
+            final result = Process.runSync('chmod', [
+              mode.toRadixString(8),
+              path,
+            ]);
+            expect(result.exitCode, 0);
+            if (mode == 0x180) {
+              destination.writeAsStringSync('concurrently-created');
+            }
+          },
+        );
+        await expectLater(
+          loader.loadIdentitySecret(
+            EmbeddedNodeRuntimeConfig(dataDir: dir.path),
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(await destination.readAsString(), 'concurrently-created');
+        expect(await dir.list().length, 1);
+      },
+    );
+
+    test(
+      'a symlink identity is rejected without changing its target',
+      () async {
+        if (Platform.isWindows) return;
+        final dir = await Directory.systemTemp.createTemp(
+          'manytier-private-test',
+        );
+        addTearDown(() => dir.delete(recursive: true));
+        final target = File('${dir.path}/other')
+          ..writeAsStringSync('untouched');
+        await Link('${dir.path}/identity.secret').create(target.path);
+        await expectLater(
+          const IoEmbeddedNodeRuntimeLoader().loadIdentitySecret(
+            EmbeddedNodeRuntimeConfig(dataDir: dir.path),
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(await target.readAsString(), 'untouched');
+      },
+    );
+
     test('rejects empty existing identity files', () async {
       final dir = await Directory.systemTemp.createTemp(
         'manytier_runtime_test',
