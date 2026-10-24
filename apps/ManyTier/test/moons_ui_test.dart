@@ -12,6 +12,7 @@ Widget _app(FakeManyTierClient client) {
   return ProviderScope(
     overrides: <Override>[
       manyTierClientProvider.overrideWithValue(client),
+      discoveredTokenProvider.overrideWith((ref) async => null),
     ],
     child: const MWidgetsApp(
       debugShowCheckedModeBanner: false,

@@ -257,6 +257,12 @@ final effectiveTokenProvider = Provider<String?>((ref) {
   return ref.watch(discoveredTokenProvider).valueOrNull;
 });
 
+/// Whether [effectiveTokenProvider] sends the discovered token for [settings].
+bool _usesDiscoveredToken(SavedConnection settings) {
+  final String? manual = settings.manualToken;
+  return (manual == null || manual.isEmpty) && isLoopbackHost(settings.host);
+}
+
 /// The client used by both the poller and one-shot actions (join/leave).
 final manyTierClientProvider = Provider<ManyTierClient>((ref) {
   final SavedConnection settings = ref.watch(connectionSettingsProvider);
@@ -306,13 +312,21 @@ final class DaemonConnected extends DaemonConnection {
 /// app shuts down, so a stale poller never keeps ticking.
 class DaemonPoller extends StateNotifier<AsyncValue<DaemonConnection>>
     with WidgetsBindingObserver {
+  /// With [awaitingToken] the poller stays loading and never polls; the
+  /// provider replaces it once token discovery settles. [onUnauthorized]
+  /// runs after each 401.
   DaemonPoller(
     this._client, {
     WidgetsBinding? binding,
     Duration pollInterval = const Duration(seconds: 3),
+    bool awaitingToken = false,
+    void Function()? onUnauthorized,
   }) : _binding = binding ?? WidgetsBinding.instance,
        _pollInterval = pollInterval,
+       _awaitingToken = awaitingToken,
+       _onUnauthorized = onUnauthorized,
        super(const AsyncValue.loading()) {
+    if (awaitingToken) return;
     _binding.addObserver(this);
     _startPolling(refreshImmediately: true);
   }
@@ -320,6 +334,8 @@ class DaemonPoller extends StateNotifier<AsyncValue<DaemonConnection>>
   final ManyTierClient _client;
   final WidgetsBinding _binding;
   final Duration _pollInterval;
+  final bool _awaitingToken;
+  final void Function()? _onUnauthorized;
   final Map<String, List<int>> _peerLatencyHistory = <String, List<int>>{};
   Timer? _timer;
   bool _refreshing = false;
@@ -357,6 +373,7 @@ class DaemonPoller extends StateNotifier<AsyncValue<DaemonConnection>>
   }
 
   Future<void> refresh() async {
+    if (_awaitingToken) return;
     if (_refreshing) {
       return; // Skip overlapping ticks while a slow request is in flight.
     }
@@ -381,6 +398,7 @@ class DaemonPoller extends StateNotifier<AsyncValue<DaemonConnection>>
     } on Unauthorized {
       if (!mounted) return;
       state = const AsyncValue.data(DaemonUnauthorized());
+      _onUnauthorized?.call();
     } on ManyTierException catch (e, st) {
       if (!mounted) return;
       state = AsyncValue.error(e, st);
@@ -426,7 +444,51 @@ class DaemonPoller extends StateNotifier<AsyncValue<DaemonConnection>>
   }
 }
 
+// This gate survives poller replacement after token rediscovery. A daemon
+// repeatedly returning401 must not create an immediate discovery/poll loop.
+final _tokenRediscoveryGateProvider = Provider<_TokenRediscoveryGate>((ref) {
+  final gate = _TokenRediscoveryGate();
+  ref.onDispose(gate.dispose);
+  return gate;
+});
+
+class _TokenRediscoveryGate {
+  Timer? _cooldown;
+
+  bool allow() {
+    if (_cooldown != null) return false;
+    _cooldown = Timer(const Duration(seconds: 3), () => _cooldown = null);
+    return true;
+  }
+
+  void dispose() => _cooldown?.cancel();
+}
+
 final daemonConnectionProvider =
     StateNotifierProvider<DaemonPoller, AsyncValue<DaemonConnection>>((ref) {
-      return DaemonPoller(ref.watch(manyTierClientProvider));
+      final bool usesDiscoveredToken = ref.watch(
+        connectionSettingsProvider.select(_usesDiscoveredToken),
+      );
+      // Polling before the first discovery finishes would go out without
+      // the token and flash Unauthorized on every launch.
+      final bool awaitingToken =
+          usesDiscoveredToken &&
+          ref.watch(
+            discoveredTokenProvider.select(
+              (AsyncValue<String?> token) => !token.hasValue && !token.hasError,
+            ),
+          );
+      return DaemonPoller(
+        ref.watch(manyTierClientProvider),
+        awaitingToken: awaitingToken,
+        // authtoken.secret may have been created or replaced since it was
+        // read, e.g. by "Start service" or "Install at login".
+        onUnauthorized: usesDiscoveredToken
+            ? () {
+                if (ref.read(_tokenRediscoveryGateProvider).allow()) {
+                  ref.invalidate(discoveredTokenProvider);
+                }
+              }
+            : null,
+      );
     });

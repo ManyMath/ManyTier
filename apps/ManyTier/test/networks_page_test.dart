@@ -27,6 +27,7 @@ Widget _app(
   return ProviderScope(
     overrides: <Override>[
       manyTierClientProvider.overrideWithValue(client),
+      discoveredTokenProvider.overrideWith((ref) async => null),
       manyTierServiceRegistrarProvider.overrideWithValue(serviceRegistrar),
       ...overrides,
     ],

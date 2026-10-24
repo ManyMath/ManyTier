@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -287,6 +289,132 @@ void main() {
       expect(
         (poller.state.requireValue as DaemonConnected).peerLatencyHistory,
         isNot(contains('abcdef0123')),
+      );
+    });
+  });
+
+  group('daemonConnectionProvider token discovery', () {
+    setUp(TestWidgetsFlutterBinding.ensureInitialized);
+
+    ProviderContainer containerFor({
+      required FutureOr<String?> Function() discover,
+      required ManyTierClient Function(String? token) client,
+      SavedConnection connection = defaultConnection,
+    }) {
+      final container = ProviderContainer(
+        overrides: <Override>[
+          discoveredTokenProvider.overrideWith((ref) => discover()),
+          manyTierClientProvider.overrideWith(
+            (ref) => client(ref.watch(effectiveTokenProvider)),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(connectionsProvider.notifier).state = <SavedConnection>[
+        connection,
+      ];
+      container.read(activeConnectionIdProvider.notifier).state = connection.id;
+      container.listen(daemonConnectionProvider, (_, _) {});
+      return container;
+    }
+
+    Future<void> settle() async {
+      for (int i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    test('holds the first poll until the token has been read', () async {
+      final discovery = Completer<String?>();
+      final clients = <String?, FakeManyTierClient>{};
+      final container = containerFor(
+        discover: () => discovery.future,
+        client: (token) => clients[token] = FakeManyTierClient(
+          statusError: token == null ? const Unauthorized() : null,
+        ),
+      );
+
+      await settle();
+      expect(container.read(daemonConnectionProvider).isLoading, isTrue);
+      expect(clients[null]?.statusCalls ?? 0, 0);
+
+      discovery.complete('secret');
+      await settle();
+
+      expect(clients[null]?.statusCalls ?? 0, 0);
+      expect(clients['secret']!.statusCalls, 1);
+      expect(
+        container.read(daemonConnectionProvider).value,
+        isA<DaemonConnected>(),
+      );
+    });
+
+    test('re-reads the token when the daemon rejects it', () async {
+      final tokens = <String?>[null, 'secret'];
+      final container = containerFor(
+        discover: () async =>
+            tokens.length > 1 ? tokens.removeAt(0) : tokens.single,
+        client: (token) => FakeManyTierClient(
+          statusError: token == null ? const Unauthorized() : null,
+        ),
+      );
+
+      await settle();
+
+      expect(tokens, <String?>['secret']);
+      expect(container.read(effectiveTokenProvider), 'secret');
+      expect(
+        container.read(daemonConnectionProvider).value,
+        isA<DaemonConnected>(),
+      );
+    });
+
+    test(
+      'repeated unauthorized responses do not spin token discovery',
+      () async {
+        var discoveries = 0;
+        final container = containerFor(
+          discover: () async {
+            discoveries++;
+            return 'unchanged-invalid-token';
+          },
+          client: (_) => FakeManyTierClient(statusError: const Unauthorized()),
+        );
+        await settle();
+        for (var i = 0; i < 20; i++) {
+          await container.read(daemonConnectionProvider.notifier).refresh();
+          await settle();
+        }
+        expect(
+          discoveries,
+          2,
+        ); // initial discovery, one immediate recovery attempt
+        expect(
+          container.read(daemonConnectionProvider).value,
+          isA<DaemonUnauthorized>(),
+        );
+      },
+    );
+
+    test('remote connections poll without waiting for discovery', () async {
+      final client = FakeManyTierClient(statusError: const Unauthorized());
+      final container = containerFor(
+        discover: () => Completer<String?>().future,
+        client: (_) => client,
+        connection: const SavedConnection(
+          id: 'nas',
+          label: 'NAS',
+          host: '192.168.1.10',
+        ),
+      );
+
+      await settle();
+      await settle();
+
+      expect(client.statusCalls, 1);
+      expect(
+        container.read(daemonConnectionProvider).value,
+        isA<DaemonUnauthorized>(),
       );
     });
   });
