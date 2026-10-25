@@ -21,7 +21,7 @@ const WORLD_MIN_SIZE: usize = 178;
 /// Default planet binary extracted from official ZeroTier installation.
 /// Contains the official ZeroTier root server identities and endpoints.
 /// Override at runtime via config file or CLI flag.
-pub const DEFAULT_PLANET: &[u8] = include_bytes!("../../../tests/fixtures/planet.bin");
+pub const DEFAULT_PLANET: &[u8] = include_bytes!("../data/planet.bin");
 
 /// World type discriminator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -5075,7 +5075,7 @@ pub mod tests {
     ///
     /// This test is IGNORED because it requires:
     ///   - zerotier-one binary in tests/fixtures/ (run download-zerotier.sh)
-    ///   - manytier binary built (cargo build -p zerotier-cli --bin manytier)
+    ///   - manytier binary built (cargo build -p manytier-cli --bin manytier)
     ///   - curl available for API calls
     ///   - localhost UDP ports 29993 and 29994 available
     #[test]
@@ -6394,7 +6394,7 @@ pub mod tests {
     ///
     /// This test is IGNORED because it requires:
     ///   - zerotier-one binary in tests/fixtures/ (run download-zerotier.sh)
-    ///   - manytier binary built (cargo build -p zerotier-cli --bin manytier)
+    ///   - manytier binary built (cargo build -p manytier-cli --bin manytier)
     ///   - curl available for API calls
     ///   - localhost UDP ports 31993, 31994 and API ports 31095, 31096 available
     ///
@@ -7997,7 +7997,7 @@ pub mod tests {
     ///
     /// This test is IGNORED because it requires:
     ///   - zerotier-one binary in tests/fixtures/ (run download-zerotier.sh)
-    ///   - manytier binary built (cargo build -p zerotier-cli --bin manytier)
+    ///   - manytier binary built (cargo build -p manytier-cli --bin manytier)
     ///   - curl available for API calls
     ///   - localhost UDP ports 31998, 31999 and API port 31198 available
     #[test]

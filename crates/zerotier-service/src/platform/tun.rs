@@ -861,7 +861,7 @@ mod macos_tests {
         packet
     }
 
-    /// Needs root: `sudo cargo test -p zerotier-service --lib -- --ignored utun_roundtrip`.
+    /// Needs root: `sudo cargo test -p manytier-service --lib -- --ignored utun_roundtrip`.
     #[tokio::test]
     #[ignore = "requires root: creates and configures a real utun interface"]
     async fn utun_roundtrip_requires_root() {

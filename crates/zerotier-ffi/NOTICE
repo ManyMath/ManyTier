@@ -1,0 +1,21 @@
+ManyTier package identity and provenance
+
+The manytier-* packages are maintained as part of the ManyTier project.
+References to ZeroTier identify protocol interoperability, not the publisher
+of these packages. ManyTier is not affiliated with or endorsed by ZeroTier, Inc.
+Existing zerotier_* Rust library target names and the zerotier_ffi native
+library basename are retained for compatibility; C symbols remain manytier_*.
+
+Project source is distributed under the MIT license in LICENSE. Dependencies
+retain their own licenses, identified by their manifests and Cargo.lock.
+
+The protocol package includes data/planet.bin, the existing default network
+definition extracted from an official ZeroTier installation, as documented
+in src/world.rs. It contains upstream root-server identities and endpoints.
+The installation version was not recorded in the original fixture provenance.
+It is copied unchanged from tests/fixtures/planet.bin in this repository.
+SHA-256: ae6e33c4d3d6f5e599dfdfe72260210242a693dce2477578433972caa3694a72
+Fixture history includes 2024649 and 2aebcf5 (upstream wire-layout correction).
+This notice records provenance; it does not relicense upstream material.
+Public redistribution provenance and terms must be verified in the owner
+release phase. No upstream executable is included in these crate packages.

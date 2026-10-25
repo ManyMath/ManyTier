@@ -247,6 +247,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "manytier-crypto"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "cipher",
+ "ed25519-dalek",
+ "ghash",
+ "hmac",
+ "poly1305",
+ "rand_core",
+ "salsa20",
+ "sha2",
+ "universal-hash",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "manytier-node"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "manytier-crypto",
+ "manytier-protocol",
+ "rand_core",
+ "serde",
+ "tracing",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "manytier-protocol"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "manytier-crypto",
+ "zerocopy",
+]
+
+[[package]]
 name = "opaque-debug"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -536,48 +577,7 @@ name = "zerotier-cli-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
- "zerotier-crypto",
- "zerotier-node",
- "zerotier-protocol",
-]
-
-[[package]]
-name = "zerotier-crypto"
-version = "0.1.0"
-dependencies = [
- "aes",
- "cipher",
- "ed25519-dalek",
- "ghash",
- "hmac",
- "poly1305",
- "rand_core",
- "salsa20",
- "sha2",
- "universal-hash",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
-name = "zerotier-node"
-version = "0.1.0"
-dependencies = [
- "ed25519-dalek",
- "rand_core",
- "serde",
- "tracing",
- "x25519-dalek",
- "zeroize",
- "zerotier-crypto",
- "zerotier-protocol",
-]
-
-[[package]]
-name = "zerotier-protocol"
-version = "0.1.0"
-dependencies = [
- "ed25519-dalek",
- "zerocopy",
- "zerotier-crypto",
+ "manytier-crypto",
+ "manytier-node",
+ "manytier-protocol",
 ]

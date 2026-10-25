@@ -1,5 +1,5 @@
 [package]
-name = "zerotier-cli"
+name = "manytier-cli"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -24,7 +24,7 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 zerotier-crypto = { workspace = true }
-zerotier-service = { path = "../zerotier-service" }
+zerotier-service = { workspace = true }
 zerotier-node = { workspace = true, features = ["native"] }
 zerotier-protocol = { workspace = true }
 getrandom = { version = "0.2" }

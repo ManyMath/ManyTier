@@ -2,7 +2,7 @@
 //!
 //! This test contacts real ZeroTier root servers to validate wire format
 //! interoperability. Requires network access -- run with:
-//!   cargo test -p zerotier-node --test official_root -- --ignored
+//!   cargo test -p manytier-node --test official_root -- --ignored
 //!
 //! Success criterion:
 //! "Planet file parses successfully and HELLO exchange with an official

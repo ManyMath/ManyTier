@@ -6,7 +6,7 @@ members = ["crates/*", "tests/shadow/shadow-node"]
 edition = "2021"
 rust-version = "1.85.1"
 license = "MIT"
-repository = "https://git.manymath.com/sneurlax/manytier"
+repository = "https://github.com/ManyMath/ManyTier"
 homepage = "https://manytier.manymath.com"
 readme = "README.md"
 keywords = ["zerotier", "vpn", "networking", "p2p", "wasm"]
@@ -71,9 +71,10 @@ tower-http = { version = "0.5", features = ["trace", "cors"] }
 tracing-subscriber = { version = "0.3", features = ["json", "fmt"] }
 serde_json = "1.0"
 
-# Internal workspace crates
-zerotier-service = { path = "crates/zerotier-service" }
+# Internal workspace crates. Package identities use ManyTier; dependency aliases
+# and lib target names preserve existing Rust imports and native artifact names.
+zerotier-service = { package = "manytier-service", version = "0.1.0", path = "crates/zerotier-service" }
 
-zerotier-crypto = { path = "crates/zerotier-crypto" }
-zerotier-protocol = { path = "crates/zerotier-protocol" }
-zerotier-node = { path = "crates/zerotier-node" }
+zerotier-crypto = { package = "manytier-crypto", version = "0.1.0", path = "crates/zerotier-crypto" }
+zerotier-protocol = { package = "manytier-protocol", version = "0.1.0", path = "crates/zerotier-protocol" }
+zerotier-node = { package = "manytier-node", version = "0.1.0", path = "crates/zerotier-node" }

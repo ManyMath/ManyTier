@@ -55,12 +55,12 @@ jobs:
           toolchain: 1.94.0
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - name: Check zerotier-crypto (wasm32-unknown-unknown)
-        run: cargo check --target wasm32-unknown-unknown -p zerotier-crypto --no-default-features
-      - name: Check zerotier-protocol (wasm32-unknown-unknown)
-        run: cargo check --target wasm32-unknown-unknown -p zerotier-protocol --no-default-features
-      - name: Check zerotier-node (wasm32-unknown-unknown)
-        run: cargo check --target wasm32-unknown-unknown -p zerotier-node --no-default-features
+      - name: Check manytier-crypto (wasm32-unknown-unknown)
+        run: cargo check --target wasm32-unknown-unknown -p manytier-crypto --no-default-features
+      - name: Check manytier-protocol (wasm32-unknown-unknown)
+        run: cargo check --target wasm32-unknown-unknown -p manytier-protocol --no-default-features
+      - name: Check manytier-node (wasm32-unknown-unknown)
+        run: cargo check --target wasm32-unknown-unknown -p manytier-node --no-default-features
 
   wasm-test:
     name: WASM Test (wasm-pack test --node)
@@ -75,9 +75,9 @@ jobs:
       - uses: jetli/wasm-pack-action@v0.4.0
         with:
           version: "latest"
-      - name: Test zerotier-crypto (wasm-pack test --node)
+      - name: Test manytier-crypto (wasm-pack test --node)
         run: wasm-pack test --node crates/zerotier-crypto
-      - name: Test zerotier-protocol (wasm-pack test --node)
+      - name: Test manytier-protocol (wasm-pack test --node)
         run: wasm-pack test --node crates/zerotier-protocol
 
   audit:
@@ -106,12 +106,12 @@ jobs:
           toolchain: 1.94.0
           targets: wasm32-wasip1
       - uses: Swatinem/rust-cache@v2
-      - name: Check zerotier-crypto (wasm32-wasip1)
-        run: cargo check --target wasm32-wasip1 -p zerotier-crypto --no-default-features
-      - name: Check zerotier-protocol (wasm32-wasip1)
-        run: cargo check --target wasm32-wasip1 -p zerotier-protocol --no-default-features
-      - name: Check zerotier-node (wasm32-wasip1)
-        run: cargo check --target wasm32-wasip1 -p zerotier-node --no-default-features
+      - name: Check manytier-crypto (wasm32-wasip1)
+        run: cargo check --target wasm32-wasip1 -p manytier-crypto --no-default-features
+      - name: Check manytier-protocol (wasm32-wasip1)
+        run: cargo check --target wasm32-wasip1 -p manytier-protocol --no-default-features
+      - name: Check manytier-node (wasm32-wasip1)
+        run: cargo check --target wasm32-wasip1 -p manytier-node --no-default-features
 
   docker-build:
     name: Docker Build & Smoke Test

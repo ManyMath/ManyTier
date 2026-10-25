@@ -71,6 +71,10 @@ jobs:
           cargo --version
       - run: cargo test --locked --all
       - run: python3 tests/shadow/test_cleanup.py
+      - name: Verify private crate archives and dependency closure
+        run: |
+          candidate_root="$(mktemp -d)"
+          python3 tools/package_candidates.py --output "$candidate_root/crates"
 
   wasm-check:
     name: WASM Compilation Check
@@ -87,12 +91,12 @@ jobs:
         run: |
           rustc --version
           cargo --version
-      - name: Check zerotier-crypto (wasm32-unknown-unknown)
-        run: cargo check --locked --target wasm32-unknown-unknown -p zerotier-crypto --no-default-features
-      - name: Check zerotier-protocol (wasm32-unknown-unknown)
-        run: cargo check --locked --target wasm32-unknown-unknown -p zerotier-protocol --no-default-features
-      - name: Check zerotier-node (wasm32-unknown-unknown)
-        run: cargo check --locked --target wasm32-unknown-unknown -p zerotier-node --no-default-features
+      - name: Check manytier-crypto (wasm32-unknown-unknown)
+        run: cargo check --locked --target wasm32-unknown-unknown -p manytier-crypto --no-default-features
+      - name: Check manytier-protocol (wasm32-unknown-unknown)
+        run: cargo check --locked --target wasm32-unknown-unknown -p manytier-protocol --no-default-features
+      - name: Check manytier-node (wasm32-unknown-unknown)
+        run: cargo check --locked --target wasm32-unknown-unknown -p manytier-node --no-default-features
 
   wasm-test:
     name: WASM Test (wasm-pack test --node)
@@ -113,9 +117,9 @@ jobs:
         run: |
           wasm-pack --version
           node --version
-      - name: Test zerotier-crypto (wasm-pack test --node)
+      - name: Test manytier-crypto (wasm-pack test --node)
         run: wasm-pack test --node crates/zerotier-crypto
-      - name: Test zerotier-protocol (wasm-pack test --node)
+      - name: Test manytier-protocol (wasm-pack test --node)
         run: wasm-pack test --node crates/zerotier-protocol
 
   audit:
@@ -158,12 +162,12 @@ jobs:
         run: |
           rustc --version
           cargo --version
-      - name: Check zerotier-crypto (wasm32-wasip1)
-        run: cargo check --locked --target wasm32-wasip1 -p zerotier-crypto --no-default-features
-      - name: Check zerotier-protocol (wasm32-wasip1)
-        run: cargo check --locked --target wasm32-wasip1 -p zerotier-protocol --no-default-features
-      - name: Check zerotier-node (wasm32-wasip1)
-        run: cargo check --locked --target wasm32-wasip1 -p zerotier-node --no-default-features
+      - name: Check manytier-crypto (wasm32-wasip1)
+        run: cargo check --locked --target wasm32-wasip1 -p manytier-crypto --no-default-features
+      - name: Check manytier-protocol (wasm32-wasip1)
+        run: cargo check --locked --target wasm32-wasip1 -p manytier-protocol --no-default-features
+      - name: Check manytier-node (wasm32-wasip1)
+        run: cargo check --locked --target wasm32-wasip1 -p manytier-node --no-default-features
 
   flutter-native:
     name: Flutter consumer with the native FFI library
@@ -178,7 +182,7 @@ jobs:
           test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
       - name: Build the native library
-        run: cargo build --locked -p zerotier-ffi
+        run: cargo build --locked -p manytier-ffi
       - name: Exercise native loading and handle ownership
         shell: bash
         run: |
@@ -253,7 +257,7 @@ jobs:
           # not the `x86_64-linux-musl-gcc` name cc-rs looks for by default
           # (needed to cross-compile rusqlite's bundled sqlite3 C sources).
           CC_x86_64_unknown_linux_musl: musl-gcc
-        run: cargo build --release --locked --target ${{ matrix.target }} -p zerotier-cli
+        run: cargo build --release --locked --target ${{ matrix.target }} -p manytier-cli
       - name: Package
         run: |
           set -euo pipefail

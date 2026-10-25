@@ -16,7 +16,7 @@ RUN rustup target add x86_64-unknown-linux-musl
 # the `x86_64-linux-musl-gcc` name cc-rs looks for by default (needed to
 # cross-compile rusqlite's bundled sqlite3 C sources).
 ENV CC_x86_64_unknown_linux_musl=musl-gcc
-RUN cargo build --release --locked --target x86_64-unknown-linux-musl -p zerotier-cli
+RUN cargo build --release --locked --target x86_64-unknown-linux-musl -p manytier-cli
 
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates

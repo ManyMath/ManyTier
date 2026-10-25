@@ -83,12 +83,12 @@ manytier orbit <moon-id>
 
 | Crate | Purpose | WASM |
 |-------|---------|------|
-| `zerotier-crypto` | Identity, Salsa20/12, Poly1305, C25519/Ed25519, AES-GMAC-SIV | yes |
-| `zerotier-protocol` | V1 wire format: packets, fragments, verbs, dictionaries, world files | yes |
-| `zerotier-node` | Node engine: peers, topology, VL2 Ethernet, controller logic; trait-abstracted I/O | yes |
-| `zerotier-service` | Native service: tokio UDP transport, TUN/TAP, SQLite controller DB, REST API | no |
-| `zerotier-cli` | The `manytier` binary | no |
-| `zerotier-ffi` | C ABI bindings (`cdylib`) | no |
+| `manytier-crypto` | Identity, Salsa20/12, Poly1305, C25519/Ed25519, AES-GMAC-SIV | yes |
+| `manytier-protocol` | V1 wire format: packets, fragments, verbs, dictionaries, world files | yes |
+| `manytier-node` | Node engine: peers, topology, VL2 Ethernet, controller logic; trait-abstracted I/O | yes |
+| `manytier-service` | Native service: tokio UDP transport, TUN/TAP, SQLite controller DB, REST API | no |
+| `manytier-cli` | The `manytier` binary | no |
+| `manytier-ffi` | C ABI bindings (`cdylib`) | no |
 
 ## Testing
 
@@ -97,8 +97,8 @@ cargo fmt --all --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked --all
 python3 tests/shadow/test_cleanup.py
-cargo check --locked --target wasm32-unknown-unknown -p zerotier-crypto -p zerotier-protocol -p zerotier-node --no-default-features
-cargo check --locked --target wasm32-wasip1 -p zerotier-crypto -p zerotier-protocol -p zerotier-node --no-default-features
+cargo check --locked --target wasm32-unknown-unknown -p manytier-crypto -p manytier-protocol -p manytier-node --no-default-features
+cargo check --locked --target wasm32-wasip1 -p manytier-crypto -p manytier-protocol -p manytier-node --no-default-features
 ```
 
 Protocol behavior is additionally validated in network simulation and against

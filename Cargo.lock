@@ -763,6 +763,113 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "373f5eceeeab7925e0c1098212f2fbc4d416adec9d35051a6ab251e824c1854a"
 
 [[package]]
+name = "manytier-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "getrandom 0.2.17",
+ "manytier-crypto",
+ "manytier-node",
+ "manytier-protocol",
+ "manytier-service",
+ "rand_core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "manytier-crypto"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "cipher",
+ "ed25519-dalek",
+ "ghash",
+ "hmac",
+ "poly1305",
+ "rand_core",
+ "salsa20",
+ "sha2",
+ "universal-hash",
+ "wasm-bindgen-test",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "manytier-ffi"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.2.17",
+ "manytier-crypto",
+ "manytier-node",
+ "manytier-protocol",
+ "rand_core",
+]
+
+[[package]]
+name = "manytier-node"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "js-sys",
+ "lz4_flex",
+ "manytier-crypto",
+ "manytier-protocol",
+ "rand_core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "manytier-protocol"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "manytier-crypto",
+ "wasm-bindgen-test",
+ "zerocopy 0.7.35",
+]
+
+[[package]]
+name = "manytier-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "ed25519-dalek",
+ "getrandom 0.2.17",
+ "libc",
+ "lz4_flex",
+ "manytier-crypto",
+ "manytier-node",
+ "manytier-protocol",
+ "rand_core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "socket2 0.5.10",
+ "thiserror",
+ "tokio",
+ "tower-http",
+ "tracing",
+ "tun2",
+ "x25519-dalek",
+]
+
+[[package]]
 name = "matchit"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1106,6 +1213,10 @@ dependencies = [
  "ed25519-dalek",
  "etherparse",
  "getrandom 0.2.17",
+ "manytier-crypto",
+ "manytier-node",
+ "manytier-protocol",
+ "manytier-service",
  "pcap-file",
  "rand_core",
  "serde",
@@ -1113,10 +1224,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "zerotier-crypto",
- "zerotier-node",
- "zerotier-protocol",
- "zerotier-service",
 ]
 
 [[package]]
@@ -1814,113 +1921,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "zerotier-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "getrandom 0.2.17",
- "rand_core",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "zerotier-crypto",
- "zerotier-node",
- "zerotier-protocol",
- "zerotier-service",
-]
-
-[[package]]
-name = "zerotier-crypto"
-version = "0.1.0"
-dependencies = [
- "aes",
- "cipher",
- "ed25519-dalek",
- "ghash",
- "hmac",
- "poly1305",
- "rand_core",
- "salsa20",
- "sha2",
- "universal-hash",
- "wasm-bindgen-test",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
-name = "zerotier-ffi"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.2.17",
- "rand_core",
- "zerotier-crypto",
- "zerotier-node",
- "zerotier-protocol",
-]
-
-[[package]]
-name = "zerotier-node"
-version = "0.1.0"
-dependencies = [
- "ed25519-dalek",
- "js-sys",
- "lz4_flex",
- "rand_core",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "x25519-dalek",
- "zeroize",
- "zerotier-crypto",
- "zerotier-protocol",
-]
-
-[[package]]
-name = "zerotier-protocol"
-version = "0.1.0"
-dependencies = [
- "ed25519-dalek",
- "wasm-bindgen-test",
- "zerocopy 0.7.35",
- "zerotier-crypto",
-]
-
-[[package]]
-name = "zerotier-service"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "ed25519-dalek",
- "getrandom 0.2.17",
- "libc",
- "lz4_flex",
- "rand_core",
- "rusqlite",
- "serde",
- "serde_json",
- "socket2 0.5.10",
- "thiserror",
- "tokio",
- "tower-http",
- "tracing",
- "tun2",
- "x25519-dalek",
- "zerotier-crypto",
- "zerotier-node",
- "zerotier-protocol",
 ]
 
 [[package]]

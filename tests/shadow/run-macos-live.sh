@@ -94,7 +94,7 @@ echo "Cargo: $CARGO_BIN ($("$CARGO_BIN" -V)), target dir: $TARGET_DIR"
     ifconfig -l
 
     echo "Step 1: utun round-trip probe (create, configure, read, write)..."
-    if ! "$CARGO_BIN" test -p zerotier-service --lib -- \
+    if ! "$CARGO_BIN" test -p manytier-service --lib -- \
         --ignored --exact platform::tun::macos_tests::utun_roundtrip_requires_root --nocapture; then
         echo "LIVE LANE MISCONFIGURATION: the utun round-trip probe failed; the two-node lane was not run."
         exit 1

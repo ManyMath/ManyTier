@@ -13,12 +13,18 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 [dependencies.zerotier-protocol]
+package = "manytier-protocol"
+version = "0.1.0"
 path = "../crates/zerotier-protocol"
 
 [dependencies.zerotier-crypto]
+package = "manytier-crypto"
+version = "0.1.0"
 path = "../crates/zerotier-crypto"
 
 [dependencies.zerotier-node]
+package = "manytier-node"
+version = "0.1.0"
 path = "../crates/zerotier-node"
 default-features = false
 
