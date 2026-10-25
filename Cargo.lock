@@ -861,6 +861,7 @@ dependencies = [
  "serde",
  "serde_json",
  "socket2 0.5.10",
+ "tempfile",
  "thiserror",
  "tokio",
  "tower-http",

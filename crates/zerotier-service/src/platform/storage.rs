@@ -66,21 +66,48 @@ fn is_secret_key(key: &str) -> bool {
 
 #[cfg(unix)]
 async fn write_private(path: &Path, value: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    use tokio::io::AsyncWriteExt;
+    let path = path.to_owned();
+    let value = value.to_owned();
+    // Keep the entire staged replacement on one blocking worker. Cancellation
+    // cannot strand an async temporary file between individual filesystem calls.
+    tokio::task::spawn_blocking(move || replace_private(&path, &value))
+        .await
+        .map_err(std::io::Error::other)?
+}
 
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .await?;
-    // `mode` only applies when the file is created; an existing world-readable
-    // file keeps its bits, so tighten them explicitly.
-    fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await?;
-    file.write_all(value).await?;
-    file.flush().await
+/// Replace a secret with a fresh owner-only inode, so readers of an older
+/// world-readable inode never observe the new secret. As with other storage
+/// operations, the containing directory and its ancestors must be trusted;
+/// this is not protection against an attacker who can replace parent paths.
+#[cfg(unix)]
+fn replace_private(path: &Path, value: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.is_file() || metadata.nlink() != 1 => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "secret storage path must be a regular file with exactly one link",
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    // Set permissions on the opened descriptor before writing secret bytes.
+    file.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    file.write_all(value)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[cfg(not(unix))]
@@ -221,6 +248,72 @@ mod tests {
         let error = storage.store("../escape", b"nope").await.unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
 
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn replacing_secret_does_not_write_through_an_old_reader() {
+        use std::io::Read;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("old-reader");
+        let storage = NativeStorage::new(&dir).unwrap();
+        let path = dir.join("identity.secret");
+        std::fs::write(&path, b"old public bytes").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let mut old_reader = std::fs::File::open(&path).unwrap();
+
+        storage
+            .store("identity.secret", b"new private bytes")
+            .await
+            .unwrap();
+
+        let mut observed = Vec::new();
+        old_reader.read_to_end(&mut observed).unwrap();
+        assert_eq!(observed, b"old public bytes");
+        assert_eq!(std::fs::read(&path).unwrap(), b"new private bytes");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            storage.list_keys("").await.unwrap(),
+            vec!["identity.secret"]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn secret_writes_reject_links_without_changing_the_target() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let dir = temp_dir("secret-links");
+        let storage = NativeStorage::new(&dir).unwrap();
+        let target = dir.join("public-target");
+        let path = dir.join("identity.secret");
+        std::fs::write(&target, b"leave unchanged").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        for hard_link in [false, true] {
+            if hard_link {
+                std::fs::hard_link(&target, &path).unwrap();
+            } else {
+                symlink(&target, &path).unwrap();
+            }
+            let error = storage
+                .store("identity.secret", b"secret")
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+            assert_eq!(std::fs::read(&target).unwrap(), b"leave unchanged");
+            assert_eq!(
+                std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+                0o644
+            );
+            std::fs::remove_file(&path).unwrap();
+        }
+        assert_eq!(storage.list_keys("").await.unwrap(), vec!["public-target"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
