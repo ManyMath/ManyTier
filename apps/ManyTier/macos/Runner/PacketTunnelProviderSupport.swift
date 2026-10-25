@@ -69,6 +69,8 @@ enum PacketTunnelProviderRuntimeError: Error, LocalizedError, Equatable {
   case packetWriteFailed
   case providerUnavailable
   case startCancelled
+  /// A provider restart cannot issue a read until the previous physical read retires.
+  case previousReadPending
 
   var errorDescription: String? {
     switch self {
@@ -88,6 +90,8 @@ enum PacketTunnelProviderRuntimeError: Error, LocalizedError, Equatable {
       return "Packet tunnel provider is unavailable."
     case .startCancelled:
       return "Packet tunnel start was stopped or superseded."
+    case .previousReadPending:
+      return "A packet read from a previous start is still pending. Retry after it completes or use a new provider instance."
     }
   }
 }
@@ -111,9 +115,18 @@ final class PacketTunnelProviderRuntime {
   private var outboundPackets: [PacketTunnelOutboundPacket] = []
 
   // One current token, with no history or wrapping generation counter. A held
-  // settings callback owns its token; all token state uses stateLock too.
+  // settings callback owns its token. Its one-shot guard outlives the runtime.
   private final class PendingStart {
-    var completed = false
+    private let lock = NSLock()
+    private var completed = false
+
+    func claimCompletion() -> Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      guard !completed else { return false }
+      completed = true
+      return true
+    }
   }
   private var pendingStart: PendingStart?
 
@@ -146,16 +159,12 @@ final class PacketTunnelProviderRuntime {
       stateLock.unlock()
 
       applySettings(settings) { [weak self] error in
+        guard pending.claimCompletion() else { return }
         guard let self else {
           completion(PacketTunnelProviderRuntimeError.providerUnavailable)
           return
         }
         self.stateLock.lock()
-        guard !pending.completed else {
-          self.stateLock.unlock()
-          return
-        }
-        pending.completed = true
         let result: Error?
         if self.pendingStart === pending {
           self.pendingStart = nil
@@ -265,15 +274,153 @@ final class PacketTunnelProviderRuntime {
   }
 }
 
+typealias PacketTunnelPacketReader = (@escaping ([Data], [NSNumber]) -> Void) -> Void
+
+protocol PacketTunnelProviderExecutor: AnyObject {
+  /// Enqueue for serial execution, never inline (including reentrant calls).
+  func enqueue(_ work: @escaping () -> Void)
+}
+
+final class DispatchPacketTunnelProviderExecutor: PacketTunnelProviderExecutor {
+  private let queue = DispatchQueue(label: "com.manytier.packet-tunnel.lifecycle")
+
+  func enqueue(_ work: @escaping () -> Void) {
+    queue.async { work() }
+  }
+}
+
+/// Owns provider lifecycle ordering independently of Apple's callback queues.
+/// Only the executor touches generation/read state; runtime callbacks hold no locks.
+final class PacketTunnelProviderCoordinator {
+  private final class Generation {
+    let readPackets: PacketTunnelPacketReader
+    var ready = false
+    var completed = false
+
+    init(readPackets: @escaping PacketTunnelPacketReader) {
+      self.readPackets = readPackets
+    }
+  }
+
+  private final class Read {
+    let generation: Generation
+
+    init(generation: Generation) { self.generation = generation }
+  }
+
+  private let runtime: PacketTunnelProviderRuntime
+  private let executor: PacketTunnelProviderExecutor
+  private var generation: Generation?
+  // A stop does not cancel Apple's pending read. Keep this slot occupied across
+  // generations until its callback arrives; a blocked restart must fail closed.
+  private var outstandingRead: Read?
+
+  init(
+    runtime: PacketTunnelProviderRuntime = PacketTunnelProviderRuntime(),
+    executor: PacketTunnelProviderExecutor = DispatchPacketTunnelProviderExecutor()
+  ) {
+    self.runtime = runtime
+    self.executor = executor
+  }
+
+  func start(
+    options: [String: NSObject]?,
+    applySettings: @escaping PacketTunnelNetworkSettingsApplier,
+    readPackets: @escaping PacketTunnelPacketReader,
+    completion: @escaping (Error?) -> Void
+  ) {
+    executor.enqueue { [self] in
+      let current = Generation(readPackets: readPackets)
+      generation = current
+      runtime.stop() // A new provider generation cannot inherit old packets/state.
+      let executor = self.executor
+      runtime.start(
+        options: options,
+        applySettings: { settings, finishSettings in
+          applySettings(settings) { error in
+            executor.enqueue { finishSettings(error) }
+          }
+        },
+        completion: { [weak self] error in
+          executor.enqueue { [weak self] in
+            guard !current.completed else { return }
+            current.completed = true
+            guard let self else {
+              completion(PacketTunnelProviderRuntimeError.providerUnavailable)
+              return
+            }
+            guard self.generation === current else {
+              completion(PacketTunnelProviderRuntimeError.startCancelled)
+              return
+            }
+            if let error {
+              self.generation = nil
+              self.runtime.stop()
+              completion(error)
+              return
+            }
+            guard self.outstandingRead == nil else {
+              self.generation = nil
+              self.runtime.stop()
+              completion(PacketTunnelProviderRuntimeError.previousReadPending)
+              return
+            }
+            current.ready = true
+            self.readIfNeeded()
+            completion(nil)
+          }
+        }
+      )
+    }
+  }
+
+  func stop(completion: @escaping () -> Void) {
+    executor.enqueue { [self] in
+      generation = nil
+      runtime.stop()
+      completion()
+    }
+  }
+
+  func handleAppMessage(
+    _ data: Data,
+    writePacket: @escaping PacketTunnelPacketWriter,
+    completion: ((Data?) -> Void)?
+  ) {
+    executor.enqueue { [self] in
+      let result = runtime.handleAppMessage(data, writePacket: writePacket)
+      completion?(runtime.responseData(for: result))
+    }
+  }
+
+  private func readIfNeeded() {
+    guard outstandingRead == nil, let current = generation, current.ready else { return }
+    let read = Read(generation: current)
+    outstandingRead = read
+    let executor = self.executor
+    current.readPackets { [weak self] packets, protocols in
+      executor.enqueue { [weak self] in
+        guard let self, self.outstandingRead === read else { return }
+        self.outstandingRead = nil
+        if self.generation === read.generation {
+          self.runtime.receivePacketFlowPackets(packets, protocols: protocols)
+          self.readIfNeeded()
+        }
+        // An obsolete callback only retires its slot and drops its packets.
+        // A rejected generation stays stopped; the caller must explicitly retry.
+      }
+    }
+  }
+}
+
 class ManyTierPacketTunnelProvider: NEPacketTunnelProvider {
-  private let runtime = PacketTunnelProviderRuntime()
-  private var isReadingPacketFlow = false
+  private let coordinator = PacketTunnelProviderCoordinator()
 
   override func startTunnel(
     options: [String: NSObject]?,
     completionHandler: @escaping (Error?) -> Void
   ) {
-    runtime.start(
+    coordinator.start(
       options: options,
       applySettings: { [weak self] settings, completion in
         guard let self else {
@@ -282,12 +429,10 @@ class ManyTierPacketTunnelProvider: NEPacketTunnelProvider {
         }
         self.setTunnelNetworkSettings(settings, completionHandler: completion)
       },
-      completion: { [weak self] error in
-        if error == nil {
-          self?.startReadingPacketFlow()
-        }
-        completionHandler(error)
-      }
+      readPackets: { [weak self] completion in
+        self?.packetFlow.readPackets(completionHandler: completion)
+      },
+      completion: completionHandler
     )
   }
 
@@ -295,44 +440,20 @@ class ManyTierPacketTunnelProvider: NEPacketTunnelProvider {
     with reason: NEProviderStopReason,
     completionHandler: @escaping () -> Void
   ) {
-    runtime.stop()
-    isReadingPacketFlow = false
-    completionHandler()
+    coordinator.stop(completion: completionHandler)
   }
 
   override func handleAppMessage(
     _ messageData: Data,
     completionHandler: ((Data?) -> Void)? = nil
   ) {
-    let result = runtime.handleAppMessage(messageData) { [weak self] packet, protocolFamily in
-      guard let self else {
-        return false
-      }
-      return self.packetFlow.writePackets([packet], withProtocols: [protocolFamily])
-    }
-    completionHandler?(runtime.responseData(for: result))
-  }
-
-  private func startReadingPacketFlow() {
-    guard !isReadingPacketFlow else {
-      return
-    }
-    isReadingPacketFlow = true
-    readPacketFlow()
-  }
-
-  private func readPacketFlow() {
-    packetFlow.readPackets { [weak self] packets, protocols in
-      guard let self else {
-        return
-      }
-      self.runtime.receivePacketFlowPackets(packets, protocols: protocols)
-      guard self.runtime.activeInterfaceId != nil else {
-        self.isReadingPacketFlow = false
-        return
-      }
-      self.readPacketFlow()
-    }
+    coordinator.handleAppMessage(
+      messageData,
+      writePacket: { [weak self] packet, protocolFamily in
+        self?.packetFlow.writePackets([packet], withProtocols: [protocolFamily]) ?? false
+      },
+      completion: completionHandler
+    )
   }
 }
 

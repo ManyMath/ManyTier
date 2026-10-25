@@ -589,6 +589,235 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(runtime.activeInterfaceId, "zt-new")
   }
 
+  func testPacketTunnelRuntimeCompletionRemainsOneShotAfterDeallocation() throws {
+    for completeBeforeRelease in [false, true] {
+      var runtime: PacketTunnelProviderRuntime? = PacketTunnelProviderRuntime()
+      weak var releasedRuntime = runtime
+      let message = try PacketTunnelProviderMessage.create(fullRequest()).data()
+      var settingsCompletion: ((Error?) -> Void)?
+      let resultLock = NSLock()
+      var results: [Error?] = []
+      runtime?.start(
+        options: ["manytierMessage": message as NSData],
+        applySettings: { _, completion in settingsCompletion = completion }
+      ) { error in
+        resultLock.lock()
+        results.append(error)
+        resultLock.unlock()
+      }
+      let finishSettings = try XCTUnwrap(settingsCompletion)
+      if completeBeforeRelease { finishSettings(nil) }
+      runtime = nil
+      XCTAssertNil(releasedRuntime)
+      DispatchQueue.concurrentPerform(iterations: 32) { _ in finishSettings(nil) }
+      XCTAssertEqual(results.count, 1)
+      if completeBeforeRelease {
+        XCTAssertNil(results.first ?? nil)
+      } else {
+        XCTAssertEqual(
+          (results.first ?? nil) as? PacketTunnelProviderRuntimeError, .providerUnavailable
+        )
+      }
+    }
+  }
+
+  func testProviderCoordinatorStopBetweenRuntimeSuccessAndProviderDelivery() throws {
+    let fixture = ProviderCoordinatorFixture()
+    let result = try fixture.start()
+    fixture.executor.runAll() // Retain the settings callback.
+    fixture.settings.completions[0](nil)
+    var stopped = false
+    fixture.coordinator.stop { stopped = true }
+    fixture.executor.runNext() // Runtime commits success and queues its delivery behind stop.
+    XCTAssertNotNil(fixture.runtime.activeInterfaceId)
+    fixture.executor.runNext() // Stop wins before provider-result delivery.
+    XCTAssertTrue(stopped)
+    XCTAssertNil(fixture.runtime.activeInterfaceId)
+    fixture.executor.runAll()
+    XCTAssertEqual(result.errors.count, 1)
+    XCTAssertEqual((result.errors.first ?? nil) as? PacketTunnelProviderRuntimeError, .startCancelled)
+    XCTAssertEqual(fixture.flow.completions.count, 0)
+  }
+
+  func testProviderCoordinatorNewStartBetweenRuntimeSuccessAndProviderDelivery() throws {
+    let fixture = ProviderCoordinatorFixture()
+    let old = try fixture.start()
+    fixture.executor.runAll()
+    fixture.settings.completions[0](nil)
+    let new = try fixture.start(interfaceName: "zt-new")
+    fixture.executor.runNext() // Old runtime success, provider delivery still queued.
+    fixture.executor.runNext() // New generation invalidates old success.
+    fixture.executor.runAll()
+    XCTAssertEqual((old.errors.first ?? nil) as? PacketTunnelProviderRuntimeError, .startCancelled)
+    XCTAssertTrue(new.errors.isEmpty)
+    XCTAssertNil(fixture.runtime.activeInterfaceId)
+    XCTAssertEqual(fixture.flow.completions.count, 0)
+    fixture.settings.completions[1](nil)
+    fixture.executor.runAll()
+    XCTAssertEqual(new.errors.count, 1)
+    XCTAssertNil(new.errors.first ?? nil)
+    XCTAssertEqual(fixture.runtime.activeInterfaceId, "zt-new")
+    XCTAssertEqual(fixture.flow.completions.count, 1)
+    fixture.settings.completions[0](nil) // Duplicate obsolete settings cannot restart reading.
+    fixture.executor.runAll()
+    XCTAssertEqual(old.errors.count, 1)
+    XCTAssertEqual(fixture.flow.completions.count, 1)
+  }
+
+  func testProviderCoordinatorRejectsRestartWhileOldReadNeverReturns() throws {
+    for stopBeforeRestart in [false, true] {
+      let fixture = ProviderCoordinatorFixture()
+      _ = try fixture.start()
+      fixture.executor.runAll()
+      fixture.settings.completions[0](nil)
+      fixture.executor.runAll()
+      if stopBeforeRestart { fixture.coordinator.stop {} }
+
+      // Never deliver the retained old read. Every replacement must fail,
+      // rather than report success for a generation that cannot issue a read.
+      for attempt in 1...2 {
+        let rejected = try fixture.start(interfaceName: "zt-rejected")
+        fixture.executor.runAll()
+        fixture.settings.completions[attempt](nil)
+        fixture.executor.runAll()
+        XCTAssertEqual(rejected.errors.count, 1)
+        XCTAssertEqual(
+          (rejected.errors.first ?? nil) as? PacketTunnelProviderRuntimeError, .previousReadPending
+        )
+        XCTAssertNil(fixture.runtime.activeInterfaceId)
+        XCTAssertEqual(fixture.flow.completions.count, 1)
+        XCTAssertEqual(fixture.flow.pending, 1)
+        XCTAssertEqual(fixture.flow.maximumPending, 1)
+      }
+    }
+  }
+
+  func testProviderCoordinatorRequiresExplicitRetryAfterOldReadRetires() throws {
+    let fixture = ProviderCoordinatorFixture()
+    _ = try fixture.start()
+    fixture.executor.runAll()
+    fixture.settings.completions[0](nil)
+    fixture.executor.runAll()
+    XCTAssertEqual(fixture.flow.pending, 1)
+    fixture.coordinator.stop {}
+    let new = try fixture.start(interfaceName: "zt-new")
+    fixture.executor.runAll()
+    fixture.settings.completions[1](nil)
+    fixture.executor.runAll()
+    XCTAssertEqual(new.errors.count, 1)
+    XCTAssertEqual((new.errors.first ?? nil) as? PacketTunnelProviderRuntimeError, .previousReadPending)
+    XCTAssertNil(fixture.runtime.activeInterfaceId)
+    XCTAssertEqual(fixture.flow.completions.count, 1) // Old Apple read is still outstanding.
+
+    fixture.flow.deliver(0, packets: [Data([0x45, 1])])
+    fixture.executor.runAll()
+    fixture.settings.completions[1](nil) // Replaying rejected settings cannot revive that generation.
+    fixture.executor.runAll()
+    XCTAssertEqual(new.errors.count, 1)
+    XCTAssertNil(fixture.runtime.activeInterfaceId)
+    XCTAssertEqual(fixture.flow.completions.count, 1) // Retirement does not auto-restart.
+    XCTAssertEqual(fixture.flow.pending, 0)
+
+    let retry = try fixture.start(interfaceName: "zt-new")
+    fixture.executor.runAll()
+    fixture.settings.completions[2](nil)
+    fixture.executor.runAll()
+    XCTAssertEqual(retry.errors.count, 1)
+    XCTAssertNil(retry.errors.first ?? nil)
+    XCTAssertEqual(fixture.runtime.activeInterfaceId, "zt-new")
+    XCTAssertEqual(fixture.flow.completions.count, 2) // Explicit retry can now issue its read.
+    XCTAssertTrue(try fixture.drain(interfaceName: "zt-new").isEmpty) // No old packets leaked.
+    fixture.flow.deliver(0, packets: [Data([0x45, 2])]) // Duplicate must not retire the new read.
+    fixture.executor.runAll()
+    XCTAssertEqual(fixture.flow.completions.count, 2)
+    XCTAssertEqual(fixture.flow.pending, 1)
+    XCTAssertEqual(fixture.runtime.activeInterfaceId, "zt-new")
+
+    fixture.flow.deliver(1, packets: [Data([0x45, 3])])
+    fixture.executor.runAll()
+    XCTAssertEqual(fixture.flow.completions.count, 3)
+    let packets = try fixture.drain(interfaceName: "zt-new")
+    XCTAssertEqual(packets.count, 1)
+    XCTAssertEqual(packets.first?["packet"] as? [Int], [0x45, 3])
+    fixture.coordinator.stop {}
+    fixture.executor.runAll()
+    fixture.flow.deliver(2, packets: [Data([0x45, 4])])
+    fixture.flow.deliver(1, packets: [Data([0x45, 5])])
+    fixture.executor.runAll()
+    XCTAssertNil(fixture.runtime.activeInterfaceId)
+    XCTAssertEqual(fixture.flow.completions.count, 3) // Neither stopped callback rearms.
+    XCTAssertEqual(fixture.flow.pending, 0)
+    XCTAssertEqual(fixture.flow.maximumPending, 1)
+  }
+
+  func testProviderCoordinatorQueuesSynchronousReadCallbacks() throws {
+    let fixture = ProviderCoordinatorFixture()
+    fixture.flow.completeFirstReadSynchronously = true
+    let result = try fixture.start()
+    fixture.executor.runAll()
+    fixture.settings.completions[0](nil)
+    fixture.executor.runNext() // Commit settings.
+    fixture.executor.runNext() // Deliver start success and issue first read.
+    XCTAssertEqual(result.errors.count, 1)
+    XCTAssertEqual(fixture.flow.completions.count, 1) // No recursive read in this event.
+    fixture.executor.runAll()
+    XCTAssertEqual(fixture.flow.completions.count, 2)
+    XCTAssertEqual(fixture.flow.maximumPending, 1)
+  }
+
+  func testProviderCoordinatorPreservesSettingsErrorAndAllowsCompletionReentry() throws {
+    let fixture = ProviderCoordinatorFixture()
+    let settingsError = NSError(domain: "test.provider.settings", code: 1)
+    var stopped = false
+    let result = try fixture.start { error in
+      XCTAssertTrue((error as NSError?) === settingsError)
+      XCTAssertNil(fixture.runtime.activeInterfaceId) // Completion is outside the runtime lock.
+      fixture.coordinator.stop { stopped = true } // Enqueued, never inline.
+      XCTAssertFalse(stopped)
+    }
+    fixture.executor.runAll()
+    fixture.settings.completions[0](settingsError)
+    fixture.executor.runAll()
+    XCTAssertEqual(result.errors.count, 1)
+    XCTAssertTrue(stopped)
+    XCTAssertEqual(fixture.flow.completions.count, 0)
+    let retry = try fixture.start(interfaceName: "zt-new")
+    fixture.executor.runAll()
+    fixture.settings.completions[1](nil)
+    fixture.executor.runAll()
+    XCTAssertEqual(retry.errors.count, 1)
+    XCTAssertNil(retry.errors.first ?? nil)
+    XCTAssertEqual(fixture.flow.completions.count, 1)
+  }
+
+  func testProviderCoordinatorProcessesMessagesWithoutReplyAndOrdersStop() throws {
+    let fixture = ProviderCoordinatorFixture()
+    _ = try fixture.start()
+    fixture.executor.runAll()
+    fixture.settings.completions[0](nil)
+    fixture.executor.runAll()
+    let message = try PacketTunnelProviderMessage.write(VirtualNetworkPacket(arguments: [
+      "interfaceId": "zt00000100da4a",
+      "networkIdHex": "8056c2e21c000001",
+      "packet": FlutterStandardTypedData(bytes: Data([0x45, 0, 0, 20])),
+    ])).data()
+    var writes = 0
+    fixture.coordinator.handleAppMessage(message, writePacket: { _, _ in
+      writes += 1
+      return true
+    }, completion: nil)
+    fixture.coordinator.stop {}
+    var reply: Data?
+    fixture.coordinator.handleAppMessage(message, writePacket: { _, _ in
+      XCTFail("A post-stop message must not write packets")
+      return false
+    }, completion: { reply = $0 })
+    XCTAssertEqual(writes, 0)
+    fixture.executor.runAll()
+    XCTAssertEqual(writes, 1)
+    XCTAssertNotNil(dictionary(from: try XCTUnwrap(reply))["error"])
+  }
+
   func testPacketTunnelProviderRuntimeWritesAppPacketsToPacketFlow() throws {
     let runtime = PacketTunnelProviderRuntime()
     try startRuntime(runtime)
@@ -899,6 +1128,96 @@ private func waitForRuntimeStart(
   }
   XCTWaiter().wait(for: [expectation], timeout: 1)
   return output
+}
+
+private final class ManualProviderExecutor: PacketTunnelProviderExecutor {
+  private var work: [() -> Void] = []
+
+  func enqueue(_ item: @escaping () -> Void) { work.append(item) }
+
+  func runNext() {
+    guard !work.isEmpty else { return XCTFail("Expected queued provider work") }
+    work.removeFirst()()
+  }
+
+  func runAll() {
+    for _ in 0..<100 where !work.isEmpty { runNext() }
+    XCTAssertTrue(work.isEmpty, "Unexpected unbounded provider work")
+  }
+}
+
+private final class HeldProviderSettings {
+  var completions: [(Error?) -> Void] = []
+
+  func apply(_ settings: NEPacketTunnelNetworkSettings, completion: @escaping (Error?) -> Void) {
+    completions.append(completion)
+  }
+}
+
+private final class HeldProviderFlow {
+  var completions: [([Data], [NSNumber]) -> Void] = []
+  var completeFirstReadSynchronously = false
+  private var delivered: Set<Int> = []
+  private(set) var pending = 0
+  private(set) var maximumPending = 0
+
+  func read(_ completion: @escaping ([Data], [NSNumber]) -> Void) {
+    completions.append(completion)
+    pending += 1
+    maximumPending = max(maximumPending, pending)
+    if completeFirstReadSynchronously && completions.count == 1 { deliver(0, packets: []) }
+  }
+
+  func deliver(_ index: Int, packets: [Data]) {
+    if delivered.insert(index).inserted { pending -= 1 }
+    completions[index](packets, Array(repeating: NSNumber(value: AF_INET), count: packets.count))
+  }
+}
+
+private final class ProviderStartResult {
+  var errors: [Error?] = []
+}
+
+private final class ProviderCoordinatorFixture {
+  let runtime = PacketTunnelProviderRuntime()
+  let executor = ManualProviderExecutor()
+  let settings = HeldProviderSettings()
+  let flow = HeldProviderFlow()
+  let coordinator: PacketTunnelProviderCoordinator
+
+  init() {
+    coordinator = PacketTunnelProviderCoordinator(runtime: runtime, executor: executor)
+  }
+
+  func start(
+    interfaceName: String = "zt00000100da4a",
+    completion: ((Error?) -> Void)? = nil
+  ) throws -> ProviderStartResult {
+    let result = ProviderStartResult()
+    let message = try PacketTunnelProviderMessage.create(fullRequest(interfaceName: interfaceName)).data()
+    coordinator.start(
+      options: ["manytierMessage": message as NSData],
+      applySettings: settings.apply,
+      readPackets: { [weak flow] completion in flow?.read(completion) }
+    ) { error in
+      result.errors.append(error)
+      completion?(error)
+    }
+    return result
+  }
+
+  func drain(interfaceName: String) throws -> [[String: Any]] {
+    let message = try PacketTunnelProviderMessage.drain(
+      interfaceId: interfaceName, networkIdHex: "8056c2e21c000001"
+    ).data()
+    var reply: Data?
+    coordinator.handleAppMessage(message, writePacket: { _, _ in
+      XCTFail("Drain must not write packets")
+      return false
+    }, completion: { reply = $0 })
+    executor.runAll()
+    return try XCTUnwrap(dictionary(from: XCTUnwrap(reply))["packets"] as? [[String: Any]])
+  }
 }
 
 private final class FakePacketTunnelManagerStore: PacketTunnelManagerStore {
