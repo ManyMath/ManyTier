@@ -42,7 +42,7 @@ tracing = { version = "0.1", default-features = false }
 serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
 
 # Native-only deps (behind feature flag)
-tokio = { version = "1.37", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
+tokio = { version = "1.53.3", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
 tun2 = { version = "=1.2.0", features = ["async"] }
 libc = "0.2"
 socket2 = "0.5"

@@ -239,7 +239,9 @@ impl TunDevice for NativeTun {
         };
 
         Ok(NativeTun {
-            fd: AsyncFd::new(fd)?,
+            // SAFETY: OwnedFd keeps this descriptor open and stable for the
+            // AsyncFd's lifetime. No other owner can close or replace it.
+            fd: unsafe { AsyncFd::register(fd)? },
             name: actual_name,
             mtu,
         })
