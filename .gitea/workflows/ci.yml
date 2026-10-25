@@ -141,9 +141,18 @@ jobs:
         run: |
           cargo audit --version
           cargo deny --version
-      - run: cargo audit
+      - name: Fetch a fresh advisory database with bounded Git transport
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          advisory_db="$CARGO_HOME/advisory-db-cli"
+          test ! -e "$advisory_db"
+          timeout 120 git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=30 clone --depth 1 \
+            https://github.com/RustSec/advisory-db.git "$advisory_db"
+          git -C "$advisory_db" rev-parse HEAD
+      - run: cargo audit --db "$CARGO_HOME/advisory-db-cli" --no-fetch
       - run: cargo deny check
-      - run: cargo audit --file fuzz/Cargo.lock
+      - run: cargo audit --file fuzz/Cargo.lock --db "$CARGO_HOME/advisory-db-cli" --no-fetch
       - run: (cd fuzz && cargo deny check)
       - run: cargo check --locked --manifest-path fuzz/Cargo.toml
 
