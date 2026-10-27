@@ -1,0 +1,268 @@
+# zerotier
+
+Dart SDK for ZeroTier V1 networking from the
+[ManyTier](https://github.com/ManyMath/ManyTier) project. ManyTier is an
+independent Rust implementation of the ZeroTier V1 protocol. It is not
+affiliated with or endorsed by ZeroTier, Inc.
+
+The package does three separate jobs. Importing it does none of them on its
+own, and it never installs a service, a VPN or a network driver.
+
+| Job | Import | Needs |
+| --- | --- | --- |
+| Control a service that is already running (`manytier service` or `zerotier-one`) | `package:zerotier/zerotier.dart` | The service, its auth token. No native code. |
+| Run a protocol node inside your process | `package:zerotier/embedded.dart` | The `zerotier_ffi` library, built from `native/` in this package |
+| Route operating-system traffic through a virtual network | `package:zerotier/virtual_network.dart` | A TUN or VPN backend that your application provides |
+
+`package:zerotier/native.dart` adds native-only building blocks for the
+embedded node. Everything under `lib/src/` is private to the package.
+
+```yaml
+dependencies:
+  zerotier: ^0.0.2
+```
+
+## Controlling a running service
+
+`HttpManyTierClient` speaks to the local HTTP API on `127.0.0.1:9993` and
+sends the token in the `X-ZT1-Auth` header. Services keep the token in
+`authtoken.secret` in their data directory.
+
+```dart
+import 'package:zerotier/zerotier.dart';
+
+final client = HttpManyTierClient(token: await discoverAuthToken());
+try {
+  final status = await client.status();
+  print('${status.address} online: ${status.online}');
+  for (final network in await client.networks()) {
+    print('${network.id} ${network.status} ${network.assignedAddresses}');
+  }
+} finally {
+  client.close();
+}
+```
+
+`discoverAuthToken()` only looks in ManyTier locations: `~/.manytier/`,
+`./manytier-data/` and `/var/lib/manytier/`. It returns `null` on the web and
+when nothing readable is found. For `zerotier-one`, read its
+`authtoken.secret` yourself, which usually requires elevated permissions.
+
+Every method throws one of three exceptions:
+
+- `ServiceUnreachable`: the connection failed, or there was no answer within
+  `HttpManyTierClient.requestTimeout` (10 seconds).
+- `Unauthorized`: the service answered 401.
+- `ApiError`: any other non-2xx status, or a body that does not match the
+  model. `status` holds the HTTP status code.
+
+Malformed network, moon or node ids throw `ArgumentError` before any request
+is sent. Call `close()` when you are done. It closes the `http.Client`, so if
+you passed in your own client, its other users lose it too.
+
+### Compatibility
+
+Only the operations below have been tested. "ManyTier" means the archive
+consumer gate ran them against `manytier service` from the same commit as
+this package. "zerotier-one 1.16.2" means they were run once by hand against
+an unprivileged official 1.16.2 instance on Linux with its own data directory
+and port. That instance could not create a TAP device. No other zerotier-one
+version has been tried.
+
+| Operation | ManyTier | zerotier-one 1.16.2 |
+| --- | --- | --- |
+| `status` | passes | passes |
+| `peers` | passes | passes |
+| `networks` | passes | passes, empty list only |
+| `joinNetwork` | passes | not verified: without a TAP device the service answered `{}`, which raises `ApiError` |
+| `leaveNetwork` | passes | passes (response body ignored) |
+| `moons` | passes | passes, empty list only |
+| `orbitMoon`, `deorbitMoon` | pass with a moon file in `moons.d` | not verified |
+| `controllerNetworkIds` | passes | passes |
+| `createControllerNetwork`, `updateControllerNetwork`, `controllerNetwork`, `deleteControllerNetwork` | pass | pass for the fields used by the gate (name, IPv4 assignment, pools, routes) |
+| `controllerMemberIds`, `deleteControllerMember` | pass | pass |
+| `controllerMember`, `updateControllerMember` | pass | fail with `ApiError`: zerotier-one names the network field `nwid`, while the model requires `networkId` |
+| wrong token | `Unauthorized` | `Unauthorized` |
+
+Model fields follow the ManyTier service. Official responses carry extra
+fields, which the models ignore. Treat anything not listed above as untested.
+
+### Browsers
+
+`zerotier.dart` imports neither `dart:io` nor `dart:ffi`, so it compiles for
+the web. Calling a service from a browser usually still fails:
+
+- The custom `X-ZT1-Auth` header triggers a CORS preflight. In testing, both
+  `manytier service` and zerotier-one 1.16.2 answered the preflight with 401
+  and no `Access-Control-*` headers, so browsers block the request.
+- The client always uses plain `http`, which pages served over `https`
+  cannot call.
+- The page needs the auth token, which gives full control of the node.
+
+Serve the page from the same origin as a proxy you control, and have the
+proxy add the token on the server side.
+
+## Running an embedded node
+
+An embedded node runs the ZeroTier V1 protocol in your process through FFI.
+It exchanges UDP datagrams with peers and reports what happens as
+`EmbeddedNodeAction`s: datagrams to send, network configurations, virtual
+Ethernet frames and similar events. It creates no network interface. See
+[Routing operating-system traffic](#routing-operating-system-traffic).
+
+### Building the native library
+
+The archive contains the Rust sources (`native/`) and a pinned `Cargo.lock`.
+No prebuilt binaries are distributed. You need:
+
+- Rust 1.85.1 or newer with cargo (tested with 1.94.0)
+- the platform linker Rust uses: a C toolchain on Linux, the Xcode command
+  line tools on macOS, the MSVC build tools on Windows
+- access to crates.io on the first build, or a populated cargo cache
+
+Then, from your project directory:
+
+```bash
+dart run zerotier:build_native            # release build into the current directory
+dart run zerotier:build_native --output build/native --target aarch64-apple-darwin
+```
+
+The command writes Cargo output to `.dart_tool/zerotier/cargo-target`, never
+into the pub cache. It copies `libzerotier_ffi.so`, `libzerotier_ffi.dylib`
+or `zerotier_ffi.dll` to `--output` and prints the absolute path of that
+copy. Ship the library with your application yourself; this package does not
+bundle it into Flutter or other app builds. You can also build directly with
+`cargo build --release --locked -p manytier-ffi` in `native/`.
+
+### Loading the library
+
+Every native entry point accepts `libraryPath`. A non-empty path is opened
+exactly as given. An empty string looks the symbols up in the running
+process, which suits a statically linked library. With no `libraryPath`, the
+first of these that opens is used:
+
+1. the `MANYTIER_FFI_LIBRARY` environment variable
+2. `<executable dir>/<name>` and `<executable dir>/lib/<name>`
+3. outside product (AOT release) mode only: `<name>` via the system search
+   path, then `<name>`, `lib/<name>`, `target/{debug,release}/<name>` and
+   `../../target/{debug,release}/<name>` relative to the current directory
+4. on macOS and iOS, the process image
+
+Under `dart run`, the executable is the Dart VM, so set
+`MANYTIER_FFI_LIBRARY`, pass `libraryPath`, or run from the directory that
+`build_native` wrote into. A failure throws `EmbeddedNodeException` listing
+every path it tried.
+
+### Using a session
+
+```dart
+import 'package:zerotier/embedded.dart';
+
+final session = createNativeEmbeddedNodeSession(
+  identitySecret: generateNativeIdentitySecret(),
+  planet: loadNativeDefaultPlanet(),
+);
+try {
+  for (final action in session.bootstrap(DateTime.now().millisecondsSinceEpoch)) {
+    // Send action.data to action.socketAddress when action.kind is sendTo.
+  }
+  session.clearActions();
+} finally {
+  session.close();
+}
+```
+
+`example/embedded_node_example.dart` is a runnable version that sends
+nothing. To run a node on a real UDP socket, use
+`startNativeEmbeddedNodeRuntime`:
+
+```dart
+final runtime = await startNativeEmbeddedNodeRuntime(
+  EmbeddedNodeRuntimeConfig(dataDir: '/path/to/state', udpPort: 9994),
+);
+final subscription = runtime.actions.listen(
+  (action) => print(action.kind),
+  onError: (Object error) => print('datagram or node error: $error'),
+);
+// ...
+await runtime.close();
+await subscription.cancel();
+```
+
+The runtime does the following:
+
+- It loads `identity.secret` from `dataDir`, tightening an existing file to
+  mode 0600. If there is none, it generates one with mode 0600 inside an
+  owner-only staging directory, hard-links it into place so that an existing
+  file is never overwritten, and writes `identity.public` next to it. On
+  Windows the file is renamed into place and keeps the directory's inherited
+  ACL. `dataDir` must be a directory that only you control.
+- It uses `planet` from the config if set, otherwise `planet.bin` or
+  `planet` from `dataDir`, otherwise the default planet compiled into the
+  library.
+- It binds UDP on `udpHost:udpPort`, by default `0.0.0.0:9993`. That
+  conflicts with a ZeroTier or ManyTier service on the same host, so pick
+  another port. `0` asks the OS for a free one.
+- It sends bootstrap HELLOs and then ticks every `tickInterval`, by default
+  5 seconds. `Duration.zero` disables the timer.
+
+Use `EmbeddedNodeRuntimeStarter` with your own loader, session factory or
+endpoint to replace any of these steps.
+
+### Ownership and disposal
+
+- `EmbeddedNodeSession`, `NativeEmbeddedNodeDriver`, `EmbeddedNodeHost` and
+  `EmbeddedNodeRuntime` own native memory or sockets. Close each one exactly
+  once. Further `close()` calls do nothing; any other call after closing
+  throws `EmbeddedNodeException`.
+- A `NativeFinalizer` frees a driver that was never closed when it is garbage
+  collected. That is a safety net with no timing guarantee, so close
+  explicitly.
+- `EmbeddedNodeHost.close()` (and so `EmbeddedNodeRuntime.close()`) waits
+  for queued work, then closes the session and, unless `closeEndpoint` is
+  false, the datagram endpoint.
+- Action lists are copies. The native buffers are only valid until the next
+  call, so the bindings never hand them out.
+- Native calls are synchronous and run on the calling isolate. Use one
+  session from one isolate at a time. `EmbeddedNodeHost` serializes its own
+  work.
+- Errors from individual datagram sends arrive as errors on the `actions`
+  stream and do not stop the node. Listen with an `onError` handler.
+
+## Routing operating-system traffic
+
+`package:zerotier/virtual_network.dart` defines the boundary between the
+node and the operating system: `EmbeddedVirtualNetworkFactory`,
+`EmbeddedVirtualNetworkInterface`, and `EmbeddedVirtualNetworkCoordinator`,
+which creates an interface when a network is configured and moves IPv4 and
+IPv6 packets in both directions. It also parses the managed addresses, routes
+and MTU from a network configuration.
+
+No implementation ships in this package, and nothing in it creates a TUN
+device, configures routes, asks for VPN permission or provides platform
+entitlements. Those need privileged helpers, a macOS Network Extension with
+signed entitlements, an Android `VpnService` or a similar platform
+component, which your application has to provide.
+`UnsupportedEmbeddedVirtualNetworkFactory` reports the feature as
+unavailable when no backend exists. The ManyTier application connects these
+interfaces to its own platform code through a Flutter method channel, which
+is not part of this package.
+
+## Platform support
+
+| | HTTP client | Embedded node |
+| --- | --- | --- |
+| Linux x64 | tested | tested: built from the archive, consumer tests pass |
+| macOS arm64 | expected to work (pure Dart) | tested: built from the archive, consumer tests pass |
+| Windows x64 | expected to work (pure Dart) | tested: built from the archive, consumer tests pass |
+| Android, iOS | not tested | not supported by this release: no packaging, not tested; the runtime entry point reports iOS as unsupported |
+| Web | compiles; see [Browsers](#browsers) | unsupported: entry points throw `EmbeddedNodeException` |
+
+Also not supported: protocol V2, TUN or VPN backends of any kind, and
+installing or managing services.
+
+## License
+
+MIT; see `LICENSE`. `NOTICE` covers the package identity and the bundled
+Rust sources. `native/DEPENDENCIES.md` lists the licenses of the crates
+compiled into the native library.

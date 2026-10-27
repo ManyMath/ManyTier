@@ -90,6 +90,11 @@ manytier orbit <moon-id>
 | `manytier-cli` | The `manytier` binary | no |
 | `manytier-ffi` | C ABI bindings (`cdylib`) | no |
 
+`packages/zerotier` is the `zerotier` Dart package: a client for the service
+HTTP API and FFI bindings for an embedded node built from `manytier-ffi`. The
+Flutter application in `apps/ManyTier` depends on it. See its
+[README](packages/zerotier/README.md).
+
 ## Testing
 
 ```bash
@@ -105,8 +110,8 @@ Protocol behavior is additionally validated in network simulation and against
 real official `zerotier-one` binaries: see `tests/shadow/` for the Shadow
 simulation configs, the privileged interop lanes, and the evidence-bundle
 contract. `.gitea/workflows/` owns private CI: main and maintenance branches
-run Rust validation, dependency auditing, target checks and the Linux Flutter
-FFI consumer smoke. Tags and manual dispatch additionally run Docker checks and
+run Rust validation, dependency auditing, target checks, the Linux Flutter
+application tests and the Dart package archive consumer. Tags and manual dispatch additionally run Docker checks and
 produce private candidate artifacts. Privileged interoperability remains a
 separate manual lane on its provisioned runner.
 
