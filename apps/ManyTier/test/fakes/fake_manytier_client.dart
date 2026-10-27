@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:manytier_app/src/api/manytier_client.dart';
+import 'package:zerotier/zerotier.dart';
 
 /// In-memory [ManyTierClient] for widget tests: no HTTP, no daemon.
 class FakeManyTierClient implements ManyTierClient {

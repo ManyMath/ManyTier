@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter_test/flutter_test.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:manytier_app/src/api/manytier_client.dart';
+import 'package:test/test.dart';
+import 'package:zerotier/zerotier.dart';
 
 final String testToken = 'a' * 48;
 
@@ -539,17 +540,16 @@ void main() {
       );
     });
 
-    testWidgets('a hung daemon request becomes unreachable', (tester) async {
-      final pending = Completer<http.Response>();
-      final client = clientWith(MockClient((_) => pending.future));
-      final result = expectLater(
-        client.status(),
-        throwsA(isA<ServiceUnreachable>()),
-      );
-      await tester.pump();
-      await tester.pump(HttpManyTierClient.requestTimeout);
-      await result;
-      client.close();
+    test('a hung daemon request becomes unreachable', () {
+      fakeAsync((async) {
+        final pending = Completer<http.Response>();
+        final client = clientWith(MockClient((_) => pending.future));
+        Object? error;
+        client.status().then<void>((_) {}, onError: (Object e) => error = e);
+        async.elapse(HttpManyTierClient.requestTimeout);
+        expect(error, isA<ServiceUnreachable>());
+        client.close();
+      });
     });
 
     test('401 maps to Unauthorized', () async {

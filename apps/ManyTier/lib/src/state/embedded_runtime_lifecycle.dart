@@ -5,11 +5,9 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:zerotier/embedded.dart';
+import 'package:zerotier/virtual_network.dart';
 
-import '../embedded/embedded_node.dart';
-import '../embedded/embedded_node_runtime.dart';
-import '../embedded/embedded_node_runtime_factory.dart';
-import '../embedded/embedded_virtual_network.dart';
 import '../embedded/embedded_virtual_network_channel.dart';
 import 'service_lifecycle.dart';
 

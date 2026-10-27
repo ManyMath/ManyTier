@@ -9,8 +9,8 @@
 library;
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:zerotier/zerotier.dart';
 
-import '../api/manytier_client.dart';
 import 'connection.dart';
 
 class MoonsNotifier extends StateNotifier<AsyncValue<List<Moon>>> {

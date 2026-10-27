@@ -1,10 +1,10 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:manytier_app/src/embedded/embedded_node.dart';
-import 'package:manytier_app/src/embedded/embedded_virtual_network.dart';
 import 'package:manytier_app/src/embedded/embedded_virtual_network_channel.dart';
 import 'package:manytier_app/src/state/embedded_runtime_lifecycle.dart';
+import 'package:zerotier/embedded.dart';
+import 'package:zerotier/virtual_network.dart';
 
 import 'fakes/fake_embedded_runtime_starter.dart';
 import 'fakes/fake_embedded_virtual_network.dart';

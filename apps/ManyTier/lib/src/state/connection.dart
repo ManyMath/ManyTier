@@ -8,9 +8,7 @@ import 'dart:convert';
 import 'package:flutter/widgets.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-import '../api/manytier_client.dart';
-import '../api/token_discovery.dart';
+import 'package:zerotier/zerotier.dart';
 
 const _prefsConnectionsKey = 'manytier.connections';
 const _prefsActiveIdKey = 'manytier.connections.activeId';

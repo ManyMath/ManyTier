@@ -540,7 +540,7 @@ class HttpManyTierClient implements ManyTierClient {
       Uri(scheme: 'http', host: host, port: port, path: path);
 
   Map<String, String> get _headers => <String, String>{
-    if (token != null) 'X-ZT1-Auth': token!,
+    'X-ZT1-Auth': ?token,
   };
 
   @override

@@ -3,11 +3,11 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:manytier_app/src/api/manytier_client.dart';
 import 'package:manytier_app/src/state/connection.dart';
 import 'package:manytier_app/src/state/service_lifecycle.dart';
 import 'package:manytier_app/src/state/service_registration.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zerotier/zerotier.dart';
 
 import 'fakes/fake_manytier_client.dart';
 import 'fakes/fake_service_registrar.dart';

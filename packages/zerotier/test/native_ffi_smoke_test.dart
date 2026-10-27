@@ -1,8 +1,8 @@
 import 'dart:io';
 
-import 'package:flutter_test/flutter_test.dart';
-import 'package:manytier_app/src/embedded/embedded_node.dart';
-import 'package:manytier_app/src/embedded/embedded_node_native.dart';
+import 'package:test/test.dart';
+import 'package:zerotier/embedded.dart';
+import 'package:zerotier/native.dart';
 
 // Public, deterministic test identity shared with the Rust FFI tests.
 const _identity =

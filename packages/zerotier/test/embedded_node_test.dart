@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:flutter_test/flutter_test.dart';
-import 'package:manytier_app/src/embedded/embedded_node.dart';
+import 'package:test/test.dart';
+import 'package:zerotier/embedded.dart';
 
 void main() {
   group('EmbeddedSocketAddress', () {

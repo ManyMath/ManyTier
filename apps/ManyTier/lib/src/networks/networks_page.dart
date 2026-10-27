@@ -4,9 +4,8 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:manyui/manyui.dart';
 import 'package:manyui_hooks/manyui_hooks.dart';
 import 'package:manyui_riverpod/manyui_riverpod.dart';
+import 'package:zerotier/zerotier.dart';
 
-import '../api/manytier_client.dart';
-import '../api/token_discovery.dart';
 import '../connections/connections_dialog.dart';
 import '../embedded/embedded_virtual_network_channel.dart';
 import '../state/connection.dart';

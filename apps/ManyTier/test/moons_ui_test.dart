@@ -1,10 +1,10 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:manyui/manyui.dart';
-import 'package:manytier_app/src/api/manytier_client.dart';
 import 'package:manytier_app/src/networks/networks_page.dart';
 import 'package:manytier_app/src/state/connection.dart';
+import 'package:manyui/manyui.dart';
+import 'package:zerotier/zerotier.dart';
 
 import 'fakes/fake_manytier_client.dart';
 
@@ -33,7 +33,8 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 Finder get _moonIdField => find.byWidgetPredicate(
-    (Widget w) => w is MTextField && w.placeholder == '16-digit moon ID');
+  (Widget w) => w is MTextField && w.placeholder == '16-digit moon ID',
+);
 
 /// The dashboard (status + networks + moons) is taller than the default
 /// 800x600 test surface, which puts the Deorbit button off-screen for
@@ -43,8 +44,9 @@ Future<void> _useTallSurface(WidgetTester tester) =>
 
 void main() {
   group('Moons UI', () {
-    testWidgets('shows the empty state when no moons are orbited',
-        (tester) async {
+    testWidgets('shows the empty state when no moons are orbited', (
+      tester,
+    ) async {
       final client = FakeManyTierClient();
       await tester.pumpWidget(_app(client));
       await _useTallSurface(tester);
@@ -54,11 +56,20 @@ void main() {
     });
 
     testWidgets('lists orbited moons with their root count', (tester) async {
-      final client = FakeManyTierClient(moons: <Moon>[
-        const Moon(id: 'aaaaaaaaaaaaaaaa', timestamp: 0, roots: <MoonRoot>[
-          MoonRoot(address: 'abcdef0123', endpoints: <String>['1.2.3.4/9993']),
-        ]),
-      ]);
+      final client = FakeManyTierClient(
+        moons: <Moon>[
+          const Moon(
+            id: 'aaaaaaaaaaaaaaaa',
+            timestamp: 0,
+            roots: <MoonRoot>[
+              MoonRoot(
+                address: 'abcdef0123',
+                endpoints: <String>['1.2.3.4/9993'],
+              ),
+            ],
+          ),
+        ],
+      );
       await tester.pumpWidget(_app(client));
       await _useTallSurface(tester);
       await _settle(tester);
@@ -67,8 +78,9 @@ void main() {
       expect(find.text('1 root'), findsOneWidget);
     });
 
-    testWidgets('orbit requires a well-formed id before enabling the button',
-        (tester) async {
+    testWidgets('orbit requires a well-formed id before enabling the button', (
+      tester,
+    ) async {
       final client = FakeManyTierClient();
       await tester.pumpWidget(_app(client));
       await _useTallSurface(tester);
@@ -83,8 +95,9 @@ void main() {
       expect(tester.widget<MButton>(orbitButton).onPressed, isNotNull);
     });
 
-    testWidgets('orbiting a moon calls the client and refreshes the list',
-        (tester) async {
+    testWidgets('orbiting a moon calls the client and refreshes the list', (
+      tester,
+    ) async {
       final client = FakeManyTierClient();
       await tester.pumpWidget(_app(client));
       await _useTallSurface(tester);
@@ -99,11 +112,14 @@ void main() {
       expect(find.text('bbbbbbbbbbbbbbbb'), findsOneWidget);
     });
 
-    testWidgets('deorbit requires confirmation and calls the client',
-        (tester) async {
-      final client = FakeManyTierClient(moons: <Moon>[
-        const Moon(id: 'cccccccccccccccc', timestamp: 0, roots: <MoonRoot>[]),
-      ]);
+    testWidgets('deorbit requires confirmation and calls the client', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient(
+        moons: <Moon>[
+          const Moon(id: 'cccccccccccccccc', timestamp: 0, roots: <MoonRoot>[]),
+        ],
+      );
       await tester.pumpWidget(_app(client));
       await _useTallSurface(tester);
       await _settle(tester);
@@ -119,11 +135,12 @@ void main() {
       expect(find.text('Not orbiting any moons.'), findsOneWidget);
     });
 
-    testWidgets('cancelling deorbit does not call the client',
-        (tester) async {
-      final client = FakeManyTierClient(moons: <Moon>[
-        const Moon(id: 'dddddddddddddddd', timestamp: 0, roots: <MoonRoot>[]),
-      ]);
+    testWidgets('cancelling deorbit does not call the client', (tester) async {
+      final client = FakeManyTierClient(
+        moons: <Moon>[
+          const Moon(id: 'dddddddddddddddd', timestamp: 0, roots: <MoonRoot>[]),
+        ],
+      );
       await tester.pumpWidget(_app(client));
       await _useTallSurface(tester);
       await _settle(tester);
@@ -137,11 +154,14 @@ void main() {
       expect(find.text('dddddddddddddddd'), findsOneWidget);
     });
 
-    testWidgets('a failed deorbit shows an inline error, not a crash',
-        (tester) async {
-      final client = FakeManyTierClient(moons: <Moon>[
-        const Moon(id: 'eeeeeeeeeeeeeeee', timestamp: 0, roots: <MoonRoot>[]),
-      ])..nextActionError = const ApiError(500, 'moon busy');
+    testWidgets('a failed deorbit shows an inline error, not a crash', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient(
+        moons: <Moon>[
+          const Moon(id: 'eeeeeeeeeeeeeeee', timestamp: 0, roots: <MoonRoot>[]),
+        ],
+      )..nextActionError = const ApiError(500, 'moon busy');
       await tester.pumpWidget(_app(client));
       await _useTallSurface(tester);
       await _settle(tester);

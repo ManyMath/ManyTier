@@ -1,9 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:flutter_test/flutter_test.dart';
-import 'package:manytier_app/src/embedded/embedded_node.dart';
-import 'package:manytier_app/src/embedded/embedded_node_host.dart';
+import 'package:test/test.dart';
+import 'package:zerotier/embedded.dart';
 
 void main() {
   test('one failed UDP send does not discard later actions', () async {

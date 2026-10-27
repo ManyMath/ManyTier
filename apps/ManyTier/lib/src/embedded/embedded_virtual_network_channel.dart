@@ -1,9 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-
-import 'embedded_node.dart';
-import 'embedded_virtual_network.dart';
+import 'package:zerotier/embedded.dart';
+import 'package:zerotier/virtual_network.dart';
 
 class EmbeddedVirtualNetworkSupport {
   const EmbeddedVirtualNetworkSupport({

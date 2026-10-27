@@ -1,9 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:manytier_app/src/embedded/embedded_node.dart';
-import 'package:manytier_app/src/embedded/embedded_node_runtime.dart';
 import 'package:manytier_app/src/state/embedded_runtime_lifecycle.dart';
+import 'package:zerotier/embedded.dart';
 
 class FakeEmbeddedRuntimeStarter implements EmbeddedRuntimeStarter {
   FakeEmbeddedRuntimeStarter({

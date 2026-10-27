@@ -1,8 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:manytier_app/src/embedded/embedded_node.dart';
-import 'package:manytier_app/src/embedded/embedded_virtual_network.dart';
 import 'package:manytier_app/src/embedded/embedded_virtual_network_channel.dart';
+import 'package:zerotier/embedded.dart';
+import 'package:zerotier/virtual_network.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
