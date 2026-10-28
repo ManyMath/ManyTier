@@ -64,10 +64,11 @@ you passed in your own client, its other users lose it too.
 
 Only the operations below have been tested. "ManyTier" means the archive
 consumer gate ran them against `manytier service` from the same commit as
-this package. "zerotier-one 1.16.2" means they were run once by hand against
-an unprivileged official 1.16.2 instance on Linux with its own data directory
-and port. That instance could not create a TAP device. No other zerotier-one
-version has been tried.
+this package. "zerotier-one 1.16.2" means the manual probe
+`tools/zerotier_dart_consumer/test/zerotier_one_test.dart` in the ManyTier
+repository passed against an unprivileged official 1.16.2 instance on Linux
+with its own data directory and port. That instance could not create a TAP
+device. No other zerotier-one version has been tried.
 
 | Operation | ManyTier | zerotier-one 1.16.2 |
 | --- | --- | --- |
@@ -79,7 +80,7 @@ version has been tried.
 | `moons` | passes | passes, empty list only |
 | `orbitMoon`, `deorbitMoon` | pass with a moon file in `moons.d` | not verified |
 | `controllerNetworkIds` | passes | passes |
-| `createControllerNetwork`, `updateControllerNetwork`, `controllerNetwork`, `deleteControllerNetwork` | pass | pass for the fields used by the gate (name, IPv4 assignment, pools, routes) |
+| `createControllerNetwork`, `updateControllerNetwork`, `controllerNetwork`, `deleteControllerNetwork` | pass | pass for the fields the probe sets: name, private, MTU, IPv4 auto-assign, pools, routes |
 | `controllerMemberIds`, `deleteControllerMember` | pass | pass |
 | `controllerMember`, `updateControllerMember` | pass | fail with `ApiError`: zerotier-one names the network field `nwid`, while the model requires `networkId` |
 | wrong token | `Unauthorized` | `Unauthorized` |

@@ -10,3 +10,6 @@ project depends only on that extracted archive and on pub.dev.
   built from the archive and exercises real native operations.
 - `web/main.dart` must compile with `dart compile js`, showing that the
   browser-safe entry points do not import `dart:ffi` or `dart:io`.
+- `test/zerotier_one_test.dart` is a manual probe, not run by the gate. It
+  asserts the zerotier-one column of the package compatibility table against
+  an official `zerotier-one -U -p<port> <home>` instance; see its header.
