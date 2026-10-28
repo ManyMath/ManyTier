@@ -30,16 +30,26 @@ Options:
 
 Future<void> main(List<String> args) async {
   var release = true;
-  String? target;
+  // Cargo puts output under the triple when CARGO_BUILD_TARGET is set.
+  String? target = Platform.environment['CARGO_BUILD_TARGET'];
   var output = '.';
   var targetDir = '.dart_tool/zerotier/cargo-target';
   for (var i = 0; i < args.length; i++) {
+    final arg = args[i];
+    final equals = arg.indexOf('=');
+    final option = arg.startsWith('--') && equals > 0
+        ? arg.substring(0, equals)
+        : arg;
     String value() {
-      if (i + 1 >= args.length) _fail('${args[i]} needs a value.\n\n$_usage');
+      final inline = option == arg ? null : arg.substring(equals + 1);
+      if (inline != null) return inline;
+      if (i + 1 >= args.length || args[i + 1].startsWith('-')) {
+        _fail('$option needs a value.\n\n$_usage');
+      }
       return args[++i];
     }
 
-    switch (args[i]) {
+    switch (option) {
       case '--debug':
         release = false;
       case '--target':
@@ -52,7 +62,7 @@ Future<void> main(List<String> args) async {
         stdout.write(_usage);
         return;
       default:
-        _fail('Unknown option ${args[i]}.\n\n$_usage');
+        _fail('Unknown option $arg.\n\n$_usage');
     }
   }
 
@@ -131,10 +141,13 @@ String _libraryName(String? target) {
       ? 'macos'
       : target.contains('windows')
       ? 'windows'
+      : target.startsWith('wasm')
+      ? 'wasm'
       : 'linux';
   return switch (os) {
     'macos' || 'ios' => 'libzerotier_ffi.dylib',
     'windows' => 'zerotier_ffi.dll',
+    'wasm' => 'zerotier_ffi.wasm',
     _ => 'libzerotier_ffi.so',
   };
 }
