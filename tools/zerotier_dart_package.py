@@ -381,7 +381,8 @@ def service(out, log):
                                stdout=log, stderr=subprocess.STDOUT)
     try:
         token_file = data / "authtoken.secret"
-        for _ in range(100):
+        # A new identity is a memory-hard search; debug builds can take a minute.
+        for _ in range(3000):
             require(process.poll() is None, "manytier service exited; see consumer.log")
             try:
                 with socket.create_connection(("127.0.0.1", port), timeout=0.2):

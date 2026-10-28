@@ -44,7 +44,10 @@ void main() {
         address,
         update: const ControllerNetworkUpdate(name: 'archive-consumer'),
       );
-      addTearDown(() => client.deleteControllerNetwork(created.id));
+      var deleted = false;
+      addTearDown(() async {
+        if (!deleted) await client.deleteControllerNetwork(created.id);
+      });
       expect(created.id, startsWith(address));
       expect(await client.controllerNetworkIds(), contains(created.id));
 
@@ -64,8 +67,10 @@ void main() {
         ),
       );
       expect(updated.routes.single.target, '10.147.20.0/24');
-      expect((await client.controllerNetwork(created.id)).name,
-          'archive-consumer');
+      expect(
+        (await client.controllerNetwork(created.id)).name,
+        'archive-consumer',
+      );
 
       final joined = await client.joinNetwork(created.id);
       expect(joined.id, created.id);
@@ -89,8 +94,8 @@ void main() {
         (await client.networks()).map((network) => network.id),
         isNot(contains(created.id)),
       );
-      final deleted = await client.deleteControllerNetwork(created.id);
-      expect(deleted.id, created.id);
+      expect((await client.deleteControllerNetwork(created.id)).id, created.id);
+      deleted = true;
     });
 
     test('orbits and deorbits a moon from moons.d', () async {
