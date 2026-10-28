@@ -2,3 +2,8 @@
 .dart_tool/
 pubspec.lock
 /native/target/
+# Built native libraries must never ship in the archive.
+*.so
+*.dylib
+*.dll
+*.lib

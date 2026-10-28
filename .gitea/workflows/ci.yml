@@ -220,21 +220,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
           cargo build --locked -p manytier-ffi
           export MANYTIER_FFI_LIBRARY="$PWD/target/debug/libzerotier_ffi.so"
           cd packages/zerotier
           dart pub get
           dart analyze --fatal-infos
-          dart test --reporter json > "$RUNNER_TEMP/zerotier-tests.jsonl"
+          dart test --reporter json > "$scratch/tests.jsonl"
           # Skipped native tests are not evidence; fail if any test skipped.
-          python3 -c 'import json,sys; d=[json.loads(l) for l in open(sys.argv[1])]; done=[e for e in d if e.get("type")=="testDone" and not e["hidden"]]; bad=[e for e in done if e["skipped"] or e["result"]!="success"]; print(len(done), "tests,", len(bad), "skipped or failed"); sys.exit(1 if bad or not done else 0)' "$RUNNER_TEMP/zerotier-tests.jsonl"
+          python3 -c 'import json,sys; d=[json.loads(l) for l in open(sys.argv[1])]; done=[e for e in d if e.get("type")=="testDone" and not e["hidden"]]; bad=[e for e in done if e["skipped"] or e["result"]!="success"]; print(len(done), "tests,", len(bad), "skipped or failed"); sys.exit(1 if bad or not done else 0)' "$scratch/tests.jsonl"
       - name: Build the pub archive and run a consumer from its extraction
         shell: bash
         run: |
           set -euo pipefail
-          out="$(mktemp -d)/zerotier"
-          python3 tools/zerotier_dart_package.py verify --output "$out"
-          sha256sum "$out/zerotier-0.0.2.tar.gz"
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          python3 tools/zerotier_dart_package.py verify --output "$scratch/zerotier"
+          sha256sum "$scratch/zerotier/zerotier-0.0.2.tar.gz"
 
   docker-build:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')

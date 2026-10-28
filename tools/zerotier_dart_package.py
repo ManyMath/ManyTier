@@ -15,6 +15,7 @@ import os
 import platform
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -43,9 +44,10 @@ crates.io dependency to the versions tested in the repository. Build it with
 
     cargo build --release --locked -p manytier-ffi
 
-`DEPENDENCIES.md` lists every crate compiled into the library and its
-declared license. Applications that distribute the built library must comply
-with those licenses as well as LICENSE and NOTICE here.
+`DEPENDENCIES.md` lists the crates linked into the library, and those used
+only while building it, with their declared licenses. Applications that
+distribute the built library must comply with the licenses of the linked
+crates as well as LICENSE and NOTICE here.
 """
 
 
@@ -101,26 +103,39 @@ def lock_packages(path):
     return {(item["name"], item["version"]): item for item in lock["package"]}
 
 
-def ffi_closure(metadata):
-    """Packages compiled into the cdylib for any target: normal and build edges."""
-    nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
-    packages = {package["id"]: package for package in metadata["packages"]}
-    root = next(pid for pid, package in packages.items() if package["name"] == "manytier-ffi")
-    seen, pending = set(), [root]
-    while pending:
-        current = pending.pop()
-        if current in seen:
-            continue
-        seen.add(current)
-        for dep in nodes[current]["deps"]:
-            if any(kind["kind"] in (None, "build") for kind in dep["dep_kinds"]):
-                pending.append(dep["pkg"])
-    return sorted((packages[pid] for pid in seen), key=lambda p: (p["name"], p["version"]))
+def dependency_licenses(manifest_path):
+    """Split the FFI dependency closure, for every target, into linked and build-only crates.
+
+    Proc macros and build scripts run on the build host; their own dependencies
+    are not linked into the library either.
+    """
+    def closure(edges):
+        lines = output(["cargo", "tree", "--locked", "-p", "manytier-ffi", "--target", "all", "-e", edges,
+                        "--prefix", "depth", "--format", "{p}|{l}", "--manifest-path", manifest_path])
+        linked, everything, skip_below = {}, {}, None
+        for line in lines.splitlines():
+            depth = len(line) - len(line.lstrip("0123456789"))
+            depth, rest = int(line[:depth]), line[depth:].removesuffix(" (*)")
+            package, license = rest.rsplit("|", 1)
+            name, version = package.split()[0], package.split()[1].removeprefix("v")
+            if name.startswith("manytier-"):
+                continue
+            everything[(name, version)] = license
+            if skip_below is not None and depth > skip_below:
+                continue
+            skip_below = depth if "(proc-macro)" in package else None
+            if skip_below is None:
+                linked[(name, version)] = license
+        return linked, everything
+    linked, _ = closure("normal")
+    _, everything = closure("normal,build")
+    build_only = {key: value for key, value in everything.items() if key not in linked}
+    return sorted(linked.items()), sorted(build_only.items())
 
 
 def stage(args):
-    dirty = bool(output(["git", "status", "--porcelain", "--", "Cargo.toml", "Cargo.lock",
-                         "LICENSE", "NOTICE", *(f"crates/{crate}" for crate in CRATES)]).strip())
+    dirty = bool(output(["git", "status", "--porcelain", "--", "Cargo.toml", "Cargo.lock", "LICENSE",
+                         "NOTICE", "packages/zerotier", *(f"crates/{crate}" for crate in CRATES)]).strip())
     if NATIVE.exists():
         shutil.rmtree(NATIVE)
     (NATIVE / "crates").mkdir(parents=True)
@@ -166,8 +181,7 @@ def stage(args):
     shutil.copyfile(ROOT / "Cargo.lock", NATIVE / "Cargo.lock")
     manifest_path = str(NATIVE / "Cargo.toml")
     output(["cargo", "metadata", "--format-version", "1", "--manifest-path", manifest_path])
-    metadata = json.loads(output(["cargo", "metadata", "--locked", "--format-version", "1",
-                                  "--manifest-path", manifest_path]))
+    output(["cargo", "metadata", "--locked", "--format-version", "1", "--manifest-path", manifest_path])
     staged, original = lock_packages(NATIVE / "Cargo.lock"), lock_packages(ROOT / "Cargo.lock")
     for key, item in staged.items():
         require(key in original, f"staged lockfile introduced {key[0]} {key[1]}")
@@ -183,23 +197,27 @@ def stage(args):
             == output(tree + ["--manifest-path", manifest_path]).replace(str(NATIVE), "<root>"),
             "staged feature resolution differs from the repository workspace")
 
-    closure = ffi_closure(metadata)
-    rows = ["# Crates compiled into zerotier_ffi", "",
-            "Generated from `Cargo.lock` for every target platform (normal and build",
-            "dependencies). Licenses are as declared in each crate's manifest.", "",
+    linked, build_only = dependency_licenses(manifest_path)
+    rows = ["# Rust dependencies of zerotier_ffi", "",
+            "Generated with `cargo tree --target all` from `Cargo.lock`. Licenses are as",
+            "declared in each crate's manifest; the license texts and copyright notices",
+            "are in each crate's source, which cargo downloads from crates.io.", "",
+            "## Linked into the library on at least one target", "",
             "| Crate | Version | License |", "| --- | --- | --- |"]
-    for package in closure:
-        rows.append(f"| {package['name']} | {package['version']} | {package['license'] or 'see crate'} |")
+    rows += [f"| {name} | {version} | {license or 'see crate'} |" for (name, version), license in linked]
+    rows += ["", "## Used only while building (build scripts and proc macros)", "",
+             "| Crate | Version | License |", "| --- | --- | --- |"]
+    rows += [f"| {name} | {version} | {license or 'see crate'} |" for (name, version), license in build_only]
     (NATIVE / "DEPENDENCIES.md").write_text("\n".join(rows) + "\n")
 
-    files = sorted(str(path.relative_to(PACKAGE)) for path in NATIVE.rglob("*") if path.is_file())
+    files = sorted(path.relative_to(PACKAGE).as_posix() for path in NATIVE.rglob("*") if path.is_file())
     digest = hashlib.sha256()
     for relative in files:
         digest.update(relative.encode() + b"\0" + (PACKAGE / relative).read_bytes() + b"\0")
     evidence = {"source_revision": output(["git", "rev-parse", "HEAD"]).strip(),
                 "source_dirty": dirty, "files": len(files), "tree_sha256": digest.hexdigest(),
-                "ffi_closure": len(closure),
-                "licenses": sorted({package["license"] or "unspecified" for package in closure})}
+                "linked_crates": len(linked), "build_only_crates": len(build_only),
+                "linked_licenses": sorted({license or "unspecified" for _, license in linked})}
     print(json.dumps(evidence, indent=2))
     return evidence, files
 
@@ -269,7 +287,7 @@ def consume(args):
 def consume_archive(archive, out, env, evidence, staged_files, live_service):
     evidence["host"] = {"platform": sys.platform, "machine": platform.machine(),
                         "dart": output(["dart", "--version"]).strip(),
-                        "rustc": output(["rustc", "--version"], env=env).strip()}
+                        "rustc": output(["rustc", "--version"], cwd=out, env=env).strip()}
     evidence["archive"] = {"path": str(archive), "bytes": archive.stat().st_size,
                            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
     evidence.write()
@@ -293,8 +311,13 @@ def consume_archive(archive, out, env, evidence, staged_files, live_service):
                      "example/embedded_node_example.dart", "native/Cargo.lock", "native/DEPENDENCIES.md",
                      "native/crates/zerotier-ffi/src/lib.rs", "native/crates/zerotier-protocol/data/planet.bin"):
         require(relative in names, f"archive is missing {relative}")
-    require(not any(name.startswith(("native/target", ".dart_tool")) or name == "pubspec.lock"
-                    for name in names), "archive contains build output")
+    allowed = ("lib/", "bin/", "example/", "test/", "native/Cargo.", "native/crates/")
+    top_level = {"pubspec.yaml", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE", "analysis_options.yaml",
+                 "native/README.md", "native/LICENSE", "native/NOTICE", "native/DEPENDENCIES.md"}
+    unexpected = [name for name in names if name not in top_level and not name.startswith(allowed)]
+    unexpected += [name for name in names if name.startswith("native/target")
+                   or name.endswith((".so", ".dylib", ".dll", ".lib", ".a", ".exe", ".wasm"))]
+    require(not unexpected, f"archive contains unexpected files: {unexpected}")
     require((extracted / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes(), "archived LICENSE differs")
     require((extracted / "native/NOTICE").read_bytes() == (ROOT / "NOTICE").read_bytes(), "archived native NOTICE differs")
     require((extracted / "native/crates/zerotier-protocol/data/planet.bin").read_bytes()
@@ -337,9 +360,10 @@ def consume_archive(archive, out, env, evidence, staged_files, live_service):
         report = out / "consumer-tests.jsonl"
         with report.open("w") as results:
             print("+ dart test --reporter json", *tests, flush=True)
-            subprocess.run([tool("dart"), "test", "--reporter", "json", *tests], cwd=consumer, env=env,
-                           stdout=results, stderr=log, check=False)
+            code = subprocess.run([tool("dart"), "test", "--reporter", "json", *tests], cwd=consumer,
+                                  env=env, stdout=results, stderr=log, check=False).returncode
         evidence["consumer_tests"] = summarize_tests(report)
+        require(code == 0, f"dart test exited with {code}; see consumer-tests.jsonl")
         evidence["live_service_http"] = "run" if running else "not run on this host"
         evidence.write()
         if running:
@@ -353,16 +377,29 @@ def consume_archive(archive, out, env, evidence, staged_files, live_service):
 
 
 def summarize_tests(report):
-    names, results = {}, {}
+    started, results, errors, done = {}, {}, [], None
     for line in report.read_text().splitlines():
         event = json.loads(line)
-        if event.get("type") == "testStart":
-            names[event["test"]["id"]] = event["test"]["name"]
-        elif event.get("type") == "testDone" and not event.get("hidden"):
-            results[names[event["testID"]]] = "skipped" if event["skipped"] else event["result"]
+        kind = event.get("type")
+        if kind == "testStart":
+            started[event["test"]["id"]] = event["test"]["name"]
+        elif kind == "testDone":
+            if event.get("hidden"):
+                started.pop(event["testID"], None)
+                continue
+            name = started.pop(event["testID"])
+            require(name not in results, f"duplicate consumer test name: {name}")
+            results[name] = "skipped" if event["skipped"] else event["result"]
+        elif kind == "error":
+            errors.append(event.get("error", "")[:200])
+        elif kind == "done":
+            done = event.get("success")
     require(results, "the consumer ran no tests")
+    require(not started, f"consumer tests never finished (crash?): {sorted(started.values())}")
+    require(not errors, f"consumer tests reported errors: {errors}")
     failed = {name: result for name, result in results.items() if result != "success"}
     require(not failed, f"consumer tests did not all pass: {failed}")
+    require(done is True, "dart test did not report overall success")
     return results
 
 
@@ -373,9 +410,7 @@ def service(out, log):
     binary = ROOT / "target" / "debug" / ("manytier.exe" if os.name == "nt" else "manytier")
     data = out / "service-data"
     (data / "moons.d").mkdir(parents=True)
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = free_port()
     process = subprocess.Popen([binary, "service", "--data-dir", data, "--api-port", str(port),
                                 "--udp-port", str(port), "--controller-mode"],
                                stdout=log, stderr=subprocess.STDOUT)
@@ -400,7 +435,25 @@ def service(out, log):
         yield port, token_file, moon_id
     finally:
         process.terminate()
-        process.wait(timeout=10)
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def free_port():
+    """A port free for both the TCP API and the UDP protocol socket."""
+    for _ in range(20):
+        with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            tcp.bind(("127.0.0.1", 0))
+            port = tcp.getsockname()[1]
+            try:
+                udp.bind(("0.0.0.0", port))
+            except OSError:
+                continue
+            return port
+    raise SystemExit("error: no port free for both TCP and UDP")
 
 
 def main():
@@ -416,6 +469,8 @@ def main():
     consumer.add_argument("--no-service", action="store_true",
                           help="skip the live manytier service HTTP tests on hosts without one")
     args = parser.parse_args()
+    require(sys.version_info >= (3, 11, 4), "Python 3.11.4 or newer is required")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("error: terminated"))
     {"stage": stage, "verify": verify, "consume": consume}[args.command](args)
 
 
