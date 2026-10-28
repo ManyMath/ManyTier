@@ -44,6 +44,22 @@ void main() {
         await expectLater(wrong.status(), throwsA(isA<Unauthorized>()));
       });
 
+      test('answers a CORS preflight without allowing the origin', () async {
+        final raw = HttpClient();
+        addTearDown(raw.close);
+        final request = await raw.openUrl(
+          'OPTIONS',
+          Uri.parse('http://127.0.0.1:$port/status'),
+        );
+        request.headers
+          ..set('Origin', 'http://localhost:8080')
+          ..set('Access-Control-Request-Method', 'GET')
+          ..set('Access-Control-Request-Headers', 'x-zt1-auth');
+        final response = await request.close();
+        await response.drain<void>();
+        expect(response.headers.value('access-control-allow-origin'), isNull);
+      });
+
       test(
         'manages a controller network; member models do not parse',
         () async {
@@ -74,7 +90,10 @@ void main() {
             ),
           );
           expect(updated.routes.single.target, '10.147.20.0/24');
-          expect(updated.ipAssignmentPools, hasLength(1));
+          expect(updated.ipAssignmentPools.single.ipRangeStart, '10.147.20.1');
+          expect(updated.private, isTrue);
+          expect(updated.mtu, 2800);
+          expect(updated.v4AssignMode['zt'], isTrue);
           expect(
             (await client.controllerNetwork(created.id)).name,
             'zerotier-one-probe',

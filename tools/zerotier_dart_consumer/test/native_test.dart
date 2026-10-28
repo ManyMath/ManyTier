@@ -40,11 +40,12 @@ void main() {
       expect(() => session.address, throwsA(isA<EmbeddedNodeException>()));
     });
 
-    test('rejects an invalid identity without leaking a handle', () {
+    test('rejects an invalid identity', () {
+      final planet = loadNativeDefaultPlanet(libraryPath: library);
       expect(
         () => NativeEmbeddedNodeDriver(
           identitySecret: 'invalid identity',
-          planet: loadNativeDefaultPlanet(libraryPath: library),
+          planet: planet,
           libraryPath: library,
         ),
         throwsA(isA<EmbeddedNodeException>()),
