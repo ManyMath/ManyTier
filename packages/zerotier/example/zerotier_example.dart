@@ -17,6 +17,11 @@ Future<void> main(List<String> args) async {
   }
 
   final tokenFile = option('--token-file', '');
+  if (tokenFile.isNotEmpty && !File(tokenFile).existsSync()) {
+    stderr.writeln('No token file at $tokenFile.');
+    exitCode = 1;
+    return;
+  }
   final token = tokenFile.isNotEmpty
       ? File(tokenFile).readAsStringSync().trim()
       : Platform.environment['ZEROTIER_AUTH_TOKEN'] ??
@@ -49,6 +54,9 @@ Future<void> main(List<String> args) async {
     }
   } on Unauthorized {
     stderr.writeln('The service rejected the auth token.');
+    exitCode = 1;
+  } on ApiError catch (error) {
+    stderr.writeln('The service answered ${error.status}: ${error.message}');
     exitCode = 1;
   } on ServiceUnreachable catch (error) {
     stderr.writeln('No service answered: ${error.message}');

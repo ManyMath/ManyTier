@@ -2,8 +2,9 @@
 ///
 /// The service speaks HTTP/1.1 JSON on 127.0.0.1:9993 (loopback only) and
 /// authenticates via the `X-ZT1-Auth` header, whose 48-hex token lives in
-/// `{data_dir}/authtoken.secret`. Response shapes mirror
-/// `crates/zerotier-service/src/api/types.rs`.
+/// `{data_dir}/authtoken.secret`. Response shapes mirror the ManyTier
+/// service's API types (`crates/zerotier-service/src/api/types.rs` in the
+/// ManyTier repository).
 library;
 
 import 'dart:async';
@@ -539,9 +540,7 @@ class HttpManyTierClient implements ManyTierClient {
   Uri _uri(String path) =>
       Uri(scheme: 'http', host: host, port: port, path: path);
 
-  Map<String, String> get _headers => <String, String>{
-    'X-ZT1-Auth': ?token,
-  };
+  Map<String, String> get _headers => <String, String>{'X-ZT1-Auth': ?token};
 
   @override
   Future<ManyTierStatus> status() async {

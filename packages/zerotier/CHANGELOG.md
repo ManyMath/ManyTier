@@ -14,6 +14,9 @@
 - Rust sources for the `zerotier_ffi` native library in `native/`, built
   with `dart run zerotier:build_native`.
 - The repository is now the ManyTier monorepo.
+- Known incompatibility: `controllerMember` and `updateControllerMember` raise
+  `ApiError` against zerotier-one, which names the network field `nwid`. See
+  the compatibility table in the README.
 
 ## 0.0.1-dev.1
 

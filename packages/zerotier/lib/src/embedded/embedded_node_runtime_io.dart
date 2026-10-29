@@ -165,7 +165,7 @@ void _installNewIdentity(File prepared, File destination) {
           ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>),
           int Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>)
         >('link');
-    // Same-filesystem link installs the fully written0600 inode atomically,
+    // Same-filesystem link installs the fully written 0600 inode atomically,
     // and fails rather than overwriting an identity created concurrently.
     if (link(source, target) != 0) {
       throw FileSystemException(

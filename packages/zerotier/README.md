@@ -1,9 +1,9 @@
 # zerotier
 
 Dart SDK for ZeroTier V1 networking from the
-[ManyTier](https://github.com/ManyMath/ManyTier) project. ManyTier is an
-independent Rust implementation of the ZeroTier V1 protocol. It is not
-affiliated with or endorsed by ZeroTier, Inc.
+[ManyTier](https://github.com/ManyMath/ManyTier) project. ManyTier is a Rust
+implementation of the ZeroTier V1 protocol. It is not affiliated with or
+endorsed by ZeroTier, Inc.
 
 The package does three separate jobs. Importing it does none of them on its
 own, and it never installs a service, a VPN or a network driver.
@@ -24,9 +24,11 @@ dependencies:
 
 ## Controlling a running service
 
-`HttpManyTierClient` speaks to the local HTTP API on `127.0.0.1:9993` and
-sends the token in the `X-ZT1-Auth` header. Services keep the token in
-`authtoken.secret` in their data directory.
+`HttpManyTierClient` speaks plain HTTP to the service API, by default on
+`127.0.0.1:9993` (see the `host` and `port` parameters), and sends the token
+in the `X-ZT1-Auth` header. Services keep the token in `authtoken.secret` in
+their data directory. The controller operations need a service with its
+network controller enabled, such as `manytier service --controller-mode`.
 
 ```dart
 import 'package:zerotier/zerotier.dart';
@@ -45,7 +47,8 @@ try {
 
 `discoverAuthToken()` only looks in ManyTier locations: `~/.manytier/`,
 `./manytier-data/` and `/var/lib/manytier/`. It returns `null` on the web and
-when nothing readable is found. For `zerotier-one`, read its
+when no candidate file can be read; a token file that is not valid UTF-8
+throws `FormatException`. For `zerotier-one`, read its
 `authtoken.secret` yourself, which usually requires elevated permissions.
 
 Every method throws one of three exceptions:
@@ -75,12 +78,12 @@ device. No other zerotier-one version has been tried.
 | `status` | passes | passes |
 | `peers` | passes | passes |
 | `networks` | passes | passes, empty list only |
-| `joinNetwork` | passes | not verified: without a TAP device the service answered `{}`, which raises `ApiError` |
-| `leaveNetwork` | passes | passes (response body ignored) |
+| `joinNetwork` | passes | not verified: an unprivileged instance cannot create the TAP device |
+| `leaveNetwork` | passes | returns without error; only tried on a network that was never joined |
 | `moons` | passes | passes, empty list only |
 | `orbitMoon`, `deorbitMoon` | pass with a moon file in `moons.d` | not verified |
 | `controllerNetworkIds` | passes | passes |
-| `createControllerNetwork`, `updateControllerNetwork`, `controllerNetwork`, `deleteControllerNetwork` | pass | pass for the fields the probe sets: name, private, MTU, IPv4 auto-assign, pools, routes |
+| `createControllerNetwork`, `updateControllerNetwork`, `controllerNetwork`, `deleteControllerNetwork` | pass | pass, reading back name, private, MTU, IPv4 auto-assign, pools and routes |
 | `controllerMemberIds`, `deleteControllerMember` | pass | pass |
 | `controllerMember`, `updateControllerMember` | pass | fail with `ApiError`: zerotier-one names the network field `nwid`, while the model requires `networkId` |
 | wrong token | `Unauthorized` | `Unauthorized` |
@@ -93,9 +96,10 @@ fields, which the models ignore. Treat anything not listed above as untested.
 `zerotier.dart` imports neither `dart:io` nor `dart:ffi`, so it compiles for
 the web. Calling a service from a browser usually still fails:
 
-- The custom `X-ZT1-Auth` header triggers a CORS preflight. In testing, both
-  `manytier service` and zerotier-one 1.16.2 answered the preflight with 401
-  and no `Access-Control-*` headers, so browsers block the request.
+- The custom `X-ZT1-Auth` header triggers a CORS preflight. Both
+  `manytier service` and zerotier-one 1.16.2 answer it without
+  `Access-Control-Allow-Origin` (the tests above check this), so browsers
+  block the request.
 - The client always uses plain `http`, which pages served over `https`
   cannot call.
 - The page needs the auth token, which gives full control of the node.
@@ -128,6 +132,9 @@ dart run zerotier:build_native            # release build into the current direc
 dart run zerotier:build_native --output build/native --target aarch64-apple-darwin
 ```
 
+Cross-compiling needs the target installed first, for example
+`rustup target add aarch64-apple-darwin`, and a linker for it.
+
 The command writes Cargo output to `.dart_tool/zerotier/cargo-target`, never
 into the pub cache. It copies `libzerotier_ffi.so`, `libzerotier_ffi.dylib`
 or `zerotier_ffi.dll` to `--output` and prints the absolute path of that
@@ -138,9 +145,10 @@ bundle it into Flutter or other app builds. You can also build directly with
 ### Loading the library
 
 Every native entry point accepts `libraryPath`. A non-empty path is opened
-exactly as given. An empty string looks the symbols up in the running
-process, which suits a statically linked library. With no `libraryPath`, the
-first of these that opens is used:
+exactly as given, and a failure to open it or to find a symbol in it throws
+`ArgumentError` from `dart:ffi`. An empty string looks the symbols up in the
+running process, which suits a statically linked library. With no
+`libraryPath`, the first of these that opens is used:
 
 1. the `MANYTIER_FFI_LIBRARY` environment variable
 2. `<executable dir>/<name>` and `<executable dir>/lib/<name>`
@@ -151,8 +159,9 @@ first of these that opens is used:
 
 Under `dart run`, the executable is the Dart VM, so set
 `MANYTIER_FFI_LIBRARY`, pass `libraryPath`, or run from the directory that
-`build_native` wrote into. A failure throws `EmbeddedNodeException` listing
-every path it tried.
+`build_native` wrote into. If none opens, `EmbeddedNodeException` lists every
+path it tried. A `MANYTIER_FFI_LIBRARY` that does not open is skipped rather
+than reported, so check that path when an unexpected library loads.
 
 ### Using a session
 
@@ -164,8 +173,11 @@ final session = createNativeEmbeddedNodeSession(
   planet: loadNativeDefaultPlanet(),
 );
 try {
-  for (final action in session.bootstrap(DateTime.now().millisecondsSinceEpoch)) {
-    // Send action.data to action.socketAddress when action.kind is sendTo.
+  final now = DateTime.now().millisecondsSinceEpoch;
+  for (final action in session.bootstrap(now)) {
+    if (action.kind == EmbeddedNodeActionKind.sendTo) {
+      // Send action.data to action.socketAddress over UDP.
+    }
   }
   session.clearActions();
 } finally {
@@ -192,15 +204,19 @@ await subscription.cancel();
 
 The runtime does the following:
 
-- It loads `identity.secret` from `dataDir`, tightening an existing file to
-  mode 0600. If there is none, it generates one with mode 0600 inside an
-  owner-only staging directory, hard-links it into place so that an existing
-  file is never overwritten, and writes `identity.public` next to it. On
-  Windows the file is renamed into place and keeps the directory's inherited
-  ACL. `dataDir` must be a directory that only you control.
-- It uses `planet` from the config if set, otherwise `planet.bin` or
-  `planet` from `dataDir`, otherwise the default planet compiled into the
-  library.
+- It loads the identity from `identityPath`, by default
+  `dataDir/identity.secret`. It must be a regular file, not a symlink, and an
+  existing file is tightened to mode 0600. If there is none, it generates one
+  with mode 0600 inside an owner-only staging directory and hard-links it into
+  place, so that a file created concurrently is never overwritten. It then
+  writes the public identity next to it (`identity.public`) with default
+  permissions. On Windows the file is renamed into place, without that
+  overwrite protection, and keeps the directory's inherited ACL. `dataDir`
+  must be a directory that only you control.
+- It uses the `planet` bytes from the config if set. Otherwise it reads
+  `planetPath`, or `planet.bin` then `planet` in `dataDir` when `planetPath`
+  is null. If no such file exists, it silently uses the default planet
+  compiled into the library, so check that a custom `planetPath` exists.
 - It binds UDP on `udpHost:udpPort`, by default `0.0.0.0:9993`. That
   conflicts with a ZeroTier or ManyTier service on the same host, so pick
   another port. `0` asks the OS for a free one.
@@ -219,9 +235,10 @@ endpoint to replace any of these steps.
 - A `NativeFinalizer` frees a driver that was never closed when it is garbage
   collected. That is a safety net with no timing guarantee, so close
   explicitly.
-- `EmbeddedNodeHost.close()` (and so `EmbeddedNodeRuntime.close()`) waits
-  for queued work, then closes the session and, unless `closeEndpoint` is
-  false, the datagram endpoint.
+- `EmbeddedNodeHost.close()` (and so `EmbeddedNodeRuntime.close()`) lets the
+  operation in progress finish, skips queued operations that have not
+  started, then closes the session and, unless `closeEndpoint` is false, the
+  datagram endpoint.
 - Action lists are copies. The native buffers are only valid until the next
   call, so the bindings never hand them out.
 - Native calls are synchronous and run on the calling isolate. Use one
@@ -256,7 +273,7 @@ is not part of this package.
 | Linux x64 | tested | tested: built from the archive, consumer tests pass |
 | macOS arm64 | expected to work (pure Dart) | tested: built from the archive, consumer tests pass |
 | Windows x64 | expected to work (pure Dart) | tested: built from the archive, consumer tests pass |
-| Android, iOS | not tested | not supported by this release: no packaging, not tested; the runtime entry point reports iOS as unsupported |
+| Android, iOS | not tested | not supported by this release: no packaging, not tested; on iOS `embeddedNodeRuntimeEntryPointSupported` is false |
 | Web | compiles; see [Browsers](#browsers) | unsupported: entry points throw `EmbeddedNodeException` |
 
 Also not supported: protocol V2, TUN or VPN backends of any kind, and
