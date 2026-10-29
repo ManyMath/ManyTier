@@ -270,8 +270,8 @@ is not part of this package.
 
 | | HTTP client | Embedded node |
 | --- | --- | --- |
-| Linux x64 | tested | tested: built from the archive, consumer tests pass |
-| macOS arm64 | expected to work (pure Dart) | tested: built from the archive, consumer tests pass |
+| Linux x64 | tested against a live `manytier service` | tested: built from the archive, consumer tests pass |
+| macOS arm64 | tested against a live `manytier service` | tested: built from the archive, consumer tests pass |
 | Windows x64 | expected to work (pure Dart) | tested: built from the archive, consumer tests pass |
 | Android, iOS | not tested | not supported by this release: no packaging, not tested; on iOS `embeddedNodeRuntimeEntryPointSupported` is false |
 | Web | compiles; see [Browsers](#browsers) | unsupported: entry points throw `EmbeddedNodeException` |
