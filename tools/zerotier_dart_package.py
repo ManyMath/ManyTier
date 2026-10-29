@@ -110,8 +110,10 @@ def dependency_licenses(manifest_path):
     are not linked into the library either.
     """
     def closure(edges):
-        lines = output(["cargo", "tree", "--locked", "-p", "manytier-ffi", "--target", "all", "-e", edges,
-                        "--prefix", "depth", "--format", "{p}|{l}", "--manifest-path", manifest_path])
+        # --no-dedupe: a crate first reached under a proc macro must still be
+        # expanded where it is linked.
+        lines = output(["cargo", "tree", "--locked", "--no-dedupe", "-p", "manytier-ffi", "--target", "all",
+                        "-e", edges, "--prefix", "depth", "--format", "{p}|{l}", "--manifest-path", manifest_path])
         linked, everything, skip_below = {}, {}, None
         for line in lines.splitlines():
             depth = len(line) - len(line.lstrip("0123456789"))
@@ -362,7 +364,9 @@ def consume_archive(archive, out, env, evidence, staged_files, live_service):
             print("+ dart test --reporter json", *tests, flush=True)
             code = subprocess.run([tool("dart"), "test", "--reporter", "json", *tests], cwd=consumer,
                                   env=env, stdout=results, stderr=log, check=False).returncode
-        evidence["consumer_tests"] = summarize_tests(report)
+        evidence["consumer_tests"], problems = summarize_tests(report)
+        evidence.write()
+        require(not problems, "; ".join(problems))
         require(code == 0, f"dart test exited with {code}; see consumer-tests.jsonl")
         evidence["live_service_http"] = "run" if running else "not run on this host"
         evidence.write()
@@ -388,19 +392,21 @@ def summarize_tests(report):
                 started.pop(event["testID"], None)
                 continue
             name = started.pop(event["testID"])
-            require(name not in results, f"duplicate consumer test name: {name}")
+            if name in results:
+                errors.append(f"duplicate test name: {name}")
             results[name] = "skipped" if event["skipped"] else event["result"]
         elif kind == "error":
             errors.append(event.get("error", "")[:200])
         elif kind == "done":
             done = event.get("success")
-    require(results, "the consumer ran no tests")
-    require(not started, f"consumer tests never finished (crash?): {sorted(started.values())}")
-    require(not errors, f"consumer tests reported errors: {errors}")
     failed = {name: result for name, result in results.items() if result != "success"}
-    require(not failed, f"consumer tests did not all pass: {failed}")
-    require(done is True, "dart test did not report overall success")
-    return results
+    problems = [message for condition, message in (
+        (not results, "the consumer ran no tests"),
+        (started, f"consumer tests never finished (crash?): {sorted(started.values())}"),
+        (errors, f"consumer tests reported errors: {errors}"),
+        (failed, f"consumer tests did not all pass: {failed}"),
+        (done is not True, "dart test did not report overall success")) if condition]
+    return results, problems
 
 
 @contextlib.contextmanager

@@ -26,12 +26,17 @@ Options:
   --target-dir <dir>   Cargo target directory
                        (default: .dart_tool/zerotier/cargo-target).
   -h, --help           Show this help.
+
+Values may also be given as --option=value, which allows values starting
+with '-'. A build.target set in a cargo config file is not detected; use
+--target or CARGO_BUILD_TARGET instead.
 ''';
 
 Future<void> main(List<String> args) async {
   var release = true;
   // Cargo puts output under the triple when CARGO_BUILD_TARGET is set.
   String? target = Platform.environment['CARGO_BUILD_TARGET'];
+  if (target != null && target.isEmpty) target = null;
   var output = '.';
   var targetDir = '.dart_tool/zerotier/cargo-target';
   for (var i = 0; i < args.length; i++) {
@@ -40,17 +45,28 @@ Future<void> main(List<String> args) async {
     final option = arg.startsWith('--') && equals > 0
         ? arg.substring(0, equals)
         : arg;
+    final inline = option == arg ? null : arg.substring(equals + 1);
     String value() {
-      final inline = option == arg ? null : arg.substring(equals + 1);
-      if (inline != null) return inline;
+      if (inline != null) {
+        if (inline.isEmpty) _fail('$option needs a value.\n\n$_usage');
+        return inline;
+      }
       if (i + 1 >= args.length || args[i + 1].startsWith('-')) {
-        _fail('$option needs a value.\n\n$_usage');
+        _fail(
+          '$option needs a value; use $option=<value> for one '
+          "starting with '-'.\n\n$_usage",
+        );
       }
       return args[++i];
     }
 
+    void flag() {
+      if (inline != null) _fail('$option takes no value.\n\n$_usage');
+    }
+
     switch (option) {
       case '--debug':
+        flag();
         release = false;
       case '--target':
         target = value();
@@ -59,6 +75,7 @@ Future<void> main(List<String> args) async {
       case '--target-dir':
         targetDir = value();
       case '-h' || '--help':
+        flag();
         stdout.write(_usage);
         return;
       default:
