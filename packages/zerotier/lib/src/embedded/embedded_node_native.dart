@@ -10,6 +10,7 @@ import 'embedded_node.dart';
 const bool embeddedNodeRuntimeSupported = true;
 const String? embeddedNodeRuntimeUnsupportedReason = null;
 const bool _isReleaseMode = bool.fromEnvironment('dart.vm.product');
+const String _pluginFramework = 'zerotier_flutter.framework/zerotier_flutter';
 
 EmbeddedNodeSession createNativeEmbeddedNodeSession({
   required String identitySecret,
@@ -577,11 +578,12 @@ ffi.DynamicLibrary _openManyTierFfiLibrary(String? libraryPath) {
     for (final name in names) ...<String>[
       '$executableDir/$name',
       '$executableDir/lib/$name',
-      // zerotier_flutter bundles the library in jniLibs on Android, which only
-      // the bare name reaches, and links it into its framework on Apple.
+      // zerotier_flutter links the library into its framework on Apple and
+      // bundles it in jniLibs on Android, which only the bare name reaches.
+      if (Platform.isMacOS) '$executableDir/../Frameworks/$_pluginFramework',
+      if (Platform.isIOS) '$executableDir/Frameworks/$_pluginFramework',
+      if (Platform.isMacOS || Platform.isIOS) _pluginFramework,
       if (Platform.isAndroid || !_isReleaseMode) name,
-      if (Platform.isMacOS || Platform.isIOS)
-        'zerotier_flutter.framework/zerotier_flutter',
       if (!_isReleaseMode) ...<String>[
         '$cwd/$name',
         '$cwd/lib/$name',
