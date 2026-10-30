@@ -16,6 +16,11 @@ dependencies:
   shared_preferences: ^2.4.0
   zerotier:
     path: ../../packages/zerotier
+  # Builds and bundles the zerotier_ffi native library. Run
+  # `python3 tools/zerotier_dart_package.py stage` from the repository root
+  # before the first native build to generate its rust/ sources.
+  zerotier_flutter:
+    path: ../../packages/zerotier_flutter
   manyui:
     git:
       url: https://github.com/ManyMath/ManyUI.git
@@ -37,11 +42,17 @@ dependencies:
 # so the override below points every resolution of manyui at the same commit.
 # Bump all four refs together.
 #
+# zerotier_flutter depends on a hosted `zerotier`, so the override below
+# points it at the same in-repo package as the direct dependency.
+#
 # To develop against a local ManyUI checkout instead, create a gitignored
 # pubspec_overrides.yaml next to this file. It replaces the
-# dependency_overrides below entirely, so list all three packages:
+# dependency_overrides below entirely, so list zerotier and all three ManyUI
+# packages:
 #
 #   dependency_overrides:
+#     zerotier:
+#       path: ../../packages/zerotier
 #     manyui:
 #       path: ../../../ManyUI/manyui
 #     manyui_hooks:
@@ -49,6 +60,8 @@ dependencies:
 #     manyui_riverpod:
 #       path: ../../../ManyUI/manyui_riverpod
 dependency_overrides:
+  zerotier:
+    path: ../../packages/zerotier
   manyui:
     git:
       url: https://github.com/ManyMath/ManyUI.git
