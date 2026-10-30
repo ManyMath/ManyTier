@@ -2,12 +2,11 @@
 // datagrams it would send to the default roots. Nothing is sent and nothing
 // is written to disk.
 //
-// Build the native library first, then run from the same directory:
+// In a Flutter app, zerotier_flutter bundles the native library. Otherwise
+// build it as the README describes and point MANYTIER_FFI_LIBRARY at it:
 //
-//   dart run zerotier:build_native
-//   dart run example/embedded_node_example.dart
-//
-// or point MANYTIER_FFI_LIBRARY at a library built elsewhere.
+//   MANYTIER_FFI_LIBRARY=/path/to/libzerotier_ffi.so \
+//     dart run example/embedded_node_example.dart
 import 'package:zerotier/embedded.dart';
 
 void main() {

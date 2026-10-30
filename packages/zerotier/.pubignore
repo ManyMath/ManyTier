@@ -1,9 +1,0 @@
-# Replaces .gitignore for pub: the generated native/ sources are published.
-.dart_tool/
-pubspec.lock
-/native/target/
-# Built native libraries must never ship in the archive.
-*.so
-*.dylib
-*.dll
-*.lib

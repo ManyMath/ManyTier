@@ -577,8 +577,12 @@ ffi.DynamicLibrary _openManyTierFfiLibrary(String? libraryPath) {
     for (final name in names) ...<String>[
       '$executableDir/$name',
       '$executableDir/lib/$name',
+      // zerotier_flutter bundles the library in jniLibs on Android, which only
+      // the bare name reaches, and links it into its framework on Apple.
+      if (Platform.isAndroid || !_isReleaseMode) name,
+      if (Platform.isMacOS || Platform.isIOS)
+        'zerotier_flutter.framework/zerotier_flutter',
       if (!_isReleaseMode) ...<String>[
-        name,
         '$cwd/$name',
         '$cwd/lib/$name',
         '$cwd/target/debug/$name',
@@ -599,12 +603,10 @@ ffi.DynamicLibrary _openManyTierFfiLibrary(String? libraryPath) {
   }
 
   if (Platform.isMacOS || Platform.isIOS) {
-    try {
-      return ffi.DynamicLibrary.process();
-    } catch (error) {
-      attempted.add('<process image>');
-      lastError = error;
-    }
+    // A statically linked library is only usable if its symbols are present.
+    final process = ffi.DynamicLibrary.process();
+    if (process.providesSymbol('manytier_node_new')) return process;
+    attempted.add('<process image>');
   }
 
   throw EmbeddedNodeException(

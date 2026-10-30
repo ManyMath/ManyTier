@@ -11,11 +11,14 @@ own, and it never installs a service, a VPN or a network driver.
 | Job | Import | Needs |
 | --- | --- | --- |
 | Control a service that is already running (`manytier service` or `zerotier-one`) | `package:zerotier/zerotier.dart` | The service, its auth token. No native code. |
-| Run a protocol node inside your process | `package:zerotier/embedded.dart` | The `zerotier_ffi` library, built from `native/` in this package |
+| Run a protocol node inside your process | `package:zerotier/embedded.dart` | The `zerotier_ffi` native library: Flutter apps add `zerotier_flutter`; Dart programs build it with cargo |
 | Route operating-system traffic through a virtual network | `package:zerotier/virtual_network.dart` | A TUN or VPN backend that your application provides |
 
 `package:zerotier/native.dart` adds native-only building blocks for the
-embedded node. Everything under `lib/src/` is private to the package.
+embedded node. Everything under `lib/src/` is private to the package. This
+package is pure Dart and contains no native code; the companion
+[`zerotier_flutter`](https://pub.dev/packages/zerotier_flutter) plugin builds
+and bundles the native library for Flutter apps and re-exports this API.
 
 ```yaml
 dependencies:
@@ -115,32 +118,32 @@ It exchanges UDP datagrams with peers and reports what happens as
 Ethernet frames and similar events. It creates no network interface. See
 [Routing operating-system traffic](#routing-operating-system-traffic).
 
-### Building the native library
+### Getting the native library
 
-The archive contains the Rust sources (`native/`) and a pinned `Cargo.lock`.
-No prebuilt binaries are distributed. You need:
+No prebuilt binaries are distributed; the library is built from source with
+Rust 1.85.1 or newer (tested with 1.94.0 and 1.98.1), the platform linker
+Rust uses (a C toolchain on Linux, the Xcode command line tools on macOS, the
+MSVC build tools on Windows) and access to crates.io on the first build.
 
-- Rust 1.85.1 or newer with cargo (tested with 1.94.0)
-- the platform linker Rust uses: a C toolchain on Linux, the Xcode command
-  line tools on macOS, the MSVC build tools on Windows
-- access to crates.io on the first build, or a populated cargo cache
+In a Flutter app, depend on `zerotier_flutter` instead of building anything
+yourself. Its build hooks compile the Rust sources it ships, through
+cargokit, for Android, iOS, Linux, macOS and Windows, and bundle the library
+where the loader below finds it.
 
-Then, from your project directory:
+A Dart program without Flutter builds the same sources with cargo. `dart pub
+unpack` fetches them without adding the plugin to your app:
 
 ```bash
-dart run zerotier:build_native            # release build into the current directory
-dart run zerotier:build_native --output build/native --target aarch64-apple-darwin
+dart pub unpack zerotier_flutter
+cargo build --release --locked --manifest-path zerotier_flutter-0.0.2/rust/Cargo.toml
+# Linux shown; use libzerotier_ffi.dylib on macOS, zerotier_ffi.dll on Windows.
+export MANYTIER_FFI_LIBRARY=$PWD/zerotier_flutter-0.0.2/rust/target/release/libzerotier_ffi.so
 ```
 
-Cross-compiling needs the target installed first, for example
-`rustup target add aarch64-apple-darwin`, and a linker for it.
-
-The command writes Cargo output to `.dart_tool/zerotier/cargo-target`, never
-into the pub cache. It copies `libzerotier_ffi.so`, `libzerotier_ffi.dylib`
-or `zerotier_ffi.dll` to `--output` and prints the absolute path of that
-copy. Ship the library with your application yourself; this package does not
-bundle it into Flutter or other app builds. You can also build directly with
-`cargo build --release --locked -p manytier-ffi` in `native/`.
+The output is `libzerotier_ffi.so`, `libzerotier_ffi.dylib` or
+`zerotier_ffi.dll`; ship it next to your executable or pass its path. In a
+ManyTier checkout, `cargo build --release --locked -p manytier-ffi` builds
+the same library from the workspace.
 
 ### Loading the library
 
@@ -151,17 +154,23 @@ running process, which suits a statically linked library. With no
 `libraryPath`, the first of these that opens is used:
 
 1. the `MANYTIER_FFI_LIBRARY` environment variable
-2. `<executable dir>/<name>` and `<executable dir>/lib/<name>`
-3. outside product (AOT release) mode only: `<name>` via the system search
-   path, then `<name>`, `lib/<name>`, `target/{debug,release}/<name>` and
-   `../../target/{debug,release}/<name>` relative to the current directory
-4. on macOS and iOS, the process image
+2. `<executable dir>/<name>` and `<executable dir>/lib/<name>`, where Flutter
+   bundles the library on Windows and Linux
+3. `<name>` through the system search path, which reaches the library
+   `zerotier_flutter` bundles on Android; on other platforms only outside
+   product (AOT release) mode
+4. on macOS and iOS, `zerotier_flutter.framework/zerotier_flutter`, where
+   `zerotier_flutter` links the library
+5. outside product mode only: `<name>`, `lib/<name>`,
+   `target/{debug,release}/<name>` and `../../target/{debug,release}/<name>`
+   relative to the current directory
+6. on macOS and iOS, the process image, if it exports the library's symbols
 
 Under `dart run`, the executable is the Dart VM, so set
 `MANYTIER_FFI_LIBRARY`, pass `libraryPath`, or run from the directory that
-`build_native` wrote into. If none opens, `EmbeddedNodeException` lists every
-path it tried. A `MANYTIER_FFI_LIBRARY` that does not open is skipped rather
-than reported, so check that path when an unexpected library loads.
+holds the library. If none opens, `EmbeddedNodeException` lists every path it
+tried. A `MANYTIER_FFI_LIBRARY` that does not open is skipped rather than
+reported, so check that path when an unexpected library loads.
 
 ### Using a session
 
@@ -281,6 +290,6 @@ installing or managing services.
 
 ## License
 
-MIT; see `LICENSE`. `NOTICE` covers the package identity and the bundled
-Rust sources. `native/DEPENDENCIES.md` lists the licenses of the crates
-compiled into the native library.
+MIT; see `LICENSE`. `NOTICE` covers the package identity. The native
+library's sources, their notices and `rust/DEPENDENCIES.md`, which lists the
+licenses of the crates compiled into it, ship in `zerotier_flutter`.

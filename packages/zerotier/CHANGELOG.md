@@ -11,8 +11,10 @@
 - `package:zerotier/virtual_network.dart`: interfaces for an application's
   own TUN or VPN backend. No backend is included.
 - `package:zerotier/native.dart`: native-only driver and runtime pieces.
-- Rust sources for the `zerotier_ffi` native library in `native/`, built
-  with `dart run zerotier:build_native`.
+- Pure Dart: the `zerotier_ffi` native library is built and bundled for
+  Flutter apps by the new companion package `zerotier_flutter`, which ships
+  its Rust sources. The loader also finds the library where that plugin puts
+  it on Android and in its framework on iOS and macOS.
 - The repository is now the ManyTier monorepo.
 - Known incompatibility: `controllerMember` and `updateControllerMember` raise
   `ApiError` against zerotier-one, which names the network field `nwid`. See
