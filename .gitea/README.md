@@ -4,9 +4,11 @@
 `manymath-maintenance-linux-x64` runner, checks the private forge in a shell
 preflight, uses provisioned tools, and isolates Cargo registries per job.
 Tags/manual dispatch additionally run Docker and build private Linux candidates.
-The `dart-package` job builds the `zerotier` Dart package archive with pub,
-extracts it and runs a consumer that depends only on that extraction, with
-the native library built from the archive and a live local `manytier service`.
+The `dart-package` job verifies the vendored Cargokit against its pinned fork,
+tests both Dart packages, builds the `zerotier` and `zerotier_flutter` archives
+with pub and runs consumers that depend only on their extractions: a Dart one
+with the native library built from the plugin's sources and a live local
+`manytier service`, and a fresh Flutter Linux app that bundles the library.
 No job publishes a registry package or writes to GitHub.
 
 `interop.yml` is a separate manual privileged lane. Its runner must provide

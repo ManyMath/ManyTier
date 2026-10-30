@@ -1,0 +1,27 @@
+name: zerotier_flutter_example
+description: "Demonstrates the zerotier_flutter plugin."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.0
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  zerotier_flutter:
+    # Applications depend on a hosted version (zerotier_flutter: ^0.0.2); the
+    # example uses the plugin it ships with.
+    path: ../
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

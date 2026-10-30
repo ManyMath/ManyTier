@@ -1,0 +1,13 @@
+# Replaces .gitignore for pub: the generated rust/ sources are published.
+.dart_tool/
+.flutter-plugins-dependencies
+/build/
+/pubspec.lock
+/rust/target/
+/example/build/
+# Built native libraries must never ship in the archive.
+*.so
+*.dylib
+*.dll
+*.lib
+*.a

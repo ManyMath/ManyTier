@@ -1,0 +1,14 @@
+name: manytier_workspace
+publish_to: none
+
+# Dart pub workspace for the published Dart packages. Members set
+# `resolution: workspace` and share one lockfile, so zerotier_flutter's hosted
+# `zerotier` constraint resolves to packages/zerotier here. The ManyTier app
+# in apps/ManyTier resolves on its own.
+environment:
+  sdk: ^3.10.0
+
+workspace:
+  - packages/zerotier
+  - packages/zerotier_flutter
+  - packages/zerotier_flutter/example

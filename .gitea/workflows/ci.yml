@@ -201,9 +201,9 @@ jobs:
           flutter test --no-pub
 
   dart-package:
-    name: zerotier Dart package and archive consumer
+    name: zerotier packages and archive consumers
     runs-on: manymath-maintenance-linux-x64
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Require the private primary forge
         shell: bash
@@ -216,6 +216,16 @@ jobs:
         run: |
           rustc --version
           dart --version
+          flutter --version
+          command -v xvfb-run
+      - name: Verify the vendored Cargokit against its pinned fork revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_root="$(mktemp -d)"
+          trap 'rm -rf "$source_root"' EXIT
+          git -c core.hooksPath=/dev/null clone --quiet --no-checkout ssh://git@git.manymath.com:2222/sneurlax/cargokit.git "$source_root/fork"
+          python3 tools/cargokit_sync.py --manifest tools/cargokit/manifest.json --source "$source_root/fork" --check packages/zerotier_flutter/cargokit
       - name: Package tests with the native library
         shell: bash
         run: |
@@ -224,20 +234,21 @@ jobs:
           trap 'rm -rf "$scratch"' EXIT
           cargo build --locked -p manytier-ffi
           export MANYTIER_FFI_LIBRARY="$PWD/target/debug/libzerotier_ffi.so"
+          flutter pub get
+          (cd packages/zerotier_flutter && flutter analyze --fatal-infos lib test example/lib example/integration_test && flutter test)
           cd packages/zerotier
-          dart pub get
           dart analyze --fatal-infos
           dart test --reporter json > "$scratch/tests.jsonl"
           # Skipped native tests are not evidence; fail if any test skipped.
           python3 -c 'import json,sys; d=[json.loads(l) for l in open(sys.argv[1])]; done=[e for e in d if e.get("type")=="testDone" and not e["hidden"]]; bad=[e for e in done if e["skipped"] or e["result"]!="success"]; print(len(done), "tests,", len(bad), "skipped or failed"); sys.exit(1 if bad or not done else 0)' "$scratch/tests.jsonl"
-      - name: Build the pub archive and run a consumer from its extraction
+      - name: Build both pub archives and run Dart and Flutter consumers from their extractions
         shell: bash
         run: |
           set -euo pipefail
           scratch="$(mktemp -d)"
           trap 'rm -rf "$scratch"' EXIT
           python3 tools/zerotier_dart_package.py verify --output "$scratch/zerotier"
-          sha256sum "$scratch/zerotier/zerotier-0.0.2.tar.gz"
+          sha256sum "$scratch/zerotier/"*.tar.gz
 
   docker-build:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')

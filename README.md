@@ -90,10 +90,13 @@ manytier orbit <moon-id>
 | `manytier-cli` | The `manytier` binary | no |
 | `manytier-ffi` | C ABI bindings (`cdylib`) | no |
 
-`packages/zerotier` is the `zerotier` Dart package: a client for the service
-HTTP API and FFI bindings for an embedded node built from `manytier-ffi`. The
-Flutter application in `apps/ManyTier` depends on it. See its
-[README](packages/zerotier/README.md).
+`packages/zerotier` is the pure-Dart `zerotier` package: a client for the
+service HTTP API and FFI bindings for an embedded node. `packages/zerotier_flutter`
+is its Flutter plugin, which builds `manytier-ffi` with cargokit and bundles
+the library. The Flutter application in `apps/ManyTier` depends on both; run
+`python3 tools/zerotier_dart_package.py stage` before its first native build.
+See the [zerotier](packages/zerotier/README.md) and
+[zerotier_flutter](packages/zerotier_flutter/README.md) READMEs.
 
 ## Testing
 

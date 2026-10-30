@@ -1,0 +1,45 @@
+name: zerotier_flutter
+description: >-
+  Flutter plugin for package:zerotier that builds the zerotier_ffi native
+  library from its bundled Rust sources with cargokit and bundles it with your
+  app.
+version: 0.0.2
+homepage: https://manytier.manymath.com
+repository: https://github.com/ManyMath/ManyTier/tree/main/packages/zerotier_flutter
+issue_tracker: https://github.com/ManyMath/ManyTier/issues
+topics:
+  - zerotier
+  - networking
+  - vpn
+  - p2p
+  - ffi
+
+environment:
+  sdk: ^3.10.0
+  flutter: '>=3.38.0'
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  zerotier: ^0.0.2
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        ffiPlugin: true
+      ios:
+        ffiPlugin: true
+      linux:
+        ffiPlugin: true
+      macos:
+        ffiPlugin: true
+      windows:
+        ffiPlugin: true
