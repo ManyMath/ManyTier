@@ -62,9 +62,9 @@ exactly those places, so no `libraryPath` or environment variable is needed.
 | Platform | Status |
 | --- | --- |
 | Linux x64 | tested: a fresh app built from the published archives loads the library and runs a node |
-| macOS arm64 | PLATFORM_MACOS |
-| Windows x64 | PLATFORM_WINDOWS |
-| Android | PLATFORM_ANDROID |
+| macOS arm64 | configured, not tested: no macOS host with both CocoaPods and a working Rust linker was available; `zerotier` itself is tested on macOS |
+| Windows x64 | configured, not tested: the Windows build host ran out of disk space; the same `rust/` sources build there with cargo and pass the `zerotier` native tests |
+| Android | release APK (arm64-v8a, armeabi-v7a, x86_64) built from the repository copy of this plugin and run on an x86_64 emulator, where it loaded the bundled library; not yet repeated from the published archive |
 | iOS | builds are configured but not tested; on iOS `embeddedNodeRuntimeEntryPointSupported` is false |
 | Web | no native library; `ensureInitialized()` returns false and native calls throw |
 

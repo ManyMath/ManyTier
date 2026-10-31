@@ -88,7 +88,7 @@ manytier orbit <moon-id>
 | `manytier-node` | Node engine: peers, topology, VL2 Ethernet, controller logic; trait-abstracted I/O | yes |
 | `manytier-service` | Native service: tokio UDP transport, TUN/TAP, SQLite controller DB, REST API | no |
 | `manytier-cli` | The `manytier` binary | no |
-| `manytier-ffi` | C ABI bindings (`cdylib`) | no |
+| `manytier-ffi` | C ABI bindings (`cdylib` and `staticlib`) | no |
 
 `packages/zerotier` is the pure-Dart `zerotier` package: a client for the
 service HTTP API and FFI bindings for an embedded node. `packages/zerotier_flutter`

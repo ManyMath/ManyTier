@@ -1,8 +1,9 @@
 /// Run a ZeroTier V1 protocol node inside the current process.
 ///
-/// The node itself lives in the `zerotier_ffi` native library, which must be
-/// built from the sources in this package's `native/` directory (see the
-/// README). Nothing is loaded until a native function is first called.
+/// The node itself lives in the `zerotier_ffi` native library. Flutter apps
+/// get it from the `zerotier_flutter` plugin; other programs build it with
+/// cargo and point `MANYTIER_FFI_LIBRARY` at it (see the README). Nothing is
+/// loaded until a native function is first called.
 ///
 /// An embedded node exchanges UDP datagrams and reports network
 /// configurations and virtual Ethernet frames as `EmbeddedNodeAction`s. It

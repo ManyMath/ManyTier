@@ -156,11 +156,12 @@ running process, which suits a statically linked library. With no
 1. the `MANYTIER_FFI_LIBRARY` environment variable
 2. `<executable dir>/<name>` and `<executable dir>/lib/<name>`, where Flutter
    bundles the library on Windows and Linux
-3. `<name>` through the system search path, which reaches the library
+3. on macOS and iOS, `zerotier_flutter.framework/zerotier_flutter`, where
+   `zerotier_flutter` links the library: first in the app's `Frameworks`
+   directory, then through the dynamic linker's framework search
+4. `<name>` through the system search path, which reaches the library
    `zerotier_flutter` bundles on Android; on other platforms only outside
    product (AOT release) mode
-4. on macOS and iOS, `zerotier_flutter.framework/zerotier_flutter`, where
-   `zerotier_flutter` links the library
 5. outside product mode only: `<name>`, `lib/<name>`,
    `target/{debug,release}/<name>` and `../../target/{debug,release}/<name>`
    relative to the current directory

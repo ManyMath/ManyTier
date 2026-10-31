@@ -1,8 +1,8 @@
 name: zerotier
 description: >-
-  Dart SDK for ZeroTier V1 networking: a typed client for the local service
-  HTTP API and FFI bindings for an embedded node built from bundled Rust
-  sources.
+  Pure Dart SDK for ZeroTier V1 networking: a typed client for the local
+  service HTTP API and FFI bindings for an embedded node; zerotier_flutter
+  supplies the native library.
 version: 0.0.2
 homepage: https://manytier.manymath.com
 repository: https://github.com/ManyMath/ManyTier/tree/main/packages/zerotier
