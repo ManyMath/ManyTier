@@ -372,23 +372,29 @@ def verify(args):
     out.mkdir(parents=True, exist_ok=False)
     for package in ARCHIVES.values():
         require(not (package / "pubspec_overrides.yaml").exists(), f"remove {package}/pubspec_overrides.yaml")
-    evidence = Evidence(out, scope="pub archives built locally; nothing uploaded")
-    evidence["stage"], staged_files = stage(args)
-    evidence.write()
-
-    env = isolated_env(out)
-    archives = {}
-    with (out / "pub.log").open("w") as log:
-        run(["flutter", "pub", "get"], cwd=ROOT, env=env, log=log)
-        for name, package in ARCHIVES.items():
-            archives[name] = out / f"{name}-0.0.2.tar.gz"
-            run(["dart", "pub", "publish", "--dry-run"], cwd=package, env=env, log=log)
-            run(["dart", "pub", "publish", f"--to-archive={archives[name]}"], cwd=package, env=env, log=log)
+    flutter = tool("flutter")
     try:
+        evidence = Evidence(out, scope="pub archives built locally; nothing uploaded")
+        evidence["stage"], staged_files = stage(args)
+        evidence.write()
+
+        env = isolated_env(out)
+        archives = {}
+        with (out / "pub.log").open("w") as log:
+            run(["flutter", "pub", "get"], cwd=ROOT, env=env, log=log)
+            for name, package in ARCHIVES.items():
+                archives[name] = out / f"{name}-0.0.2.tar.gz"
+                run(["dart", "pub", "publish", "--dry-run"], cwd=package, env=env, log=log)
+                run(["dart", "pub", "publish", f"--to-archive={archives[name]}"], cwd=package, env=env, log=log)
         consume_archives(archives, out, env, evidence, staged_files, live_service=True, flutter=True)
     finally:
-        # The isolated pub get above pointed the workspace at out/pub-cache.
-        subprocess.run([tool("flutter"), "pub", "get"], cwd=ROOT, stdout=subprocess.DEVNULL, check=False)
+        # The isolated pub get pointed the workspace at out/pub-cache; restore
+        # the developer's own resolution even when the gate fails.
+        restored = subprocess.run([flutter, "pub", "get"], cwd=ROOT, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, check=False)
+        if restored.returncode != 0:
+            print("warning: could not restore the workspace with `flutter pub get`; run it by hand",
+                  file=sys.stderr)
 
 
 def consume(args):

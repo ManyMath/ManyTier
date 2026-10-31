@@ -582,7 +582,8 @@ ffi.DynamicLibrary _openManyTierFfiLibrary(String? libraryPath) {
       // bundles it in jniLibs on Android, which only the bare name reaches.
       if (Platform.isMacOS) '$executableDir/../Frameworks/$_pluginFramework',
       if (Platform.isIOS) '$executableDir/Frameworks/$_pluginFramework',
-      if (Platform.isMacOS || Platform.isIOS) _pluginFramework,
+      if ((Platform.isMacOS || Platform.isIOS) && !_isReleaseMode)
+        _pluginFramework,
       if (Platform.isAndroid || !_isReleaseMode) name,
       if (!_isReleaseMode) ...<String>[
         '$cwd/$name',

@@ -157,8 +157,9 @@ running process, which suits a statically linked library. With no
 2. `<executable dir>/<name>` and `<executable dir>/lib/<name>`, where Flutter
    bundles the library on Windows and Linux
 3. on macOS and iOS, `zerotier_flutter.framework/zerotier_flutter`, where
-   `zerotier_flutter` links the library: first in the app's `Frameworks`
-   directory, then through the dynamic linker's framework search
+   `zerotier_flutter` links the library: in the app's `Frameworks`
+   directory, and outside product mode also through the dynamic linker's
+   relative framework search
 4. `<name>` through the system search path, which reaches the library
    `zerotier_flutter` bundles on Android; on other platforms only outside
    product (AOT release) mode
