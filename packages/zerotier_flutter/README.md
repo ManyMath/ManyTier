@@ -52,10 +52,21 @@ Building an app with this plugin needs, on the build machine:
 - Access to crates.io on the first build, or a populated cargo cache.
 
 Xcode 27 builds only for macOS 12.0 and later. Apps created with Flutter
-before 3.47 target macOS 10.15; raise `MACOSX_DEPLOYMENT_TARGET` in the
-Runner project and the `platform :osx` line of `macos/Podfile` to 12.0, and
-set the same deployment target for the pod targets in the Podfile's
-`post_install` hook, or the build fails before compiling anything.
+before 3.47 target macOS 10.15, and so do the pods, so the build fails before
+compiling anything. Raise `MACOSX_DEPLOYMENT_TARGET` to 12.0 in the Runner
+project, set `platform :osx, '12.0'` in `macos/Podfile`, and add this line to
+the Podfile's `post_install` loop:
+
+```ruby
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_macos_build_settings(target)
+    target.build_configurations.each { |config| config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '12.0' }
+  end
+end
+```
+
+Flutter 3.47 and later already target 12.0.
 
 The library is built as `libzerotier_ffi.so` (Linux, bundled in `lib/`;
 Android, in the APK's `jniLibs`), `zerotier_ffi.dll` (Windows, next to the
@@ -70,7 +81,7 @@ exactly those places, so no `libraryPath` or environment variable is needed.
 | Linux x64 | tested: a fresh app built from the published archives loads the library and runs a node |
 | macOS arm64 | tested: a fresh app built from the published archives (Xcode 27.1, CocoaPods 1.17) loads the bundled library and runs a node |
 | Windows x64 | tested: a fresh app built from the published archives (Visual Studio Build Tools 2026) loads the bundled `zerotier_ffi.dll` and runs a node |
-| Android | release APK (arm64-v8a, armeabi-v7a, x86_64) built from the repository copy of this plugin and run on an x86_64 emulator, where it loaded the bundled library; not yet repeated from the published archive |
+| Android | tested: a fresh app built from the published archives runs the integration test on an x86_64 emulator, and its release APK (arm64-v8a, armeabi-v7a, x86_64) loads the bundled library |
 | iOS | builds are configured but not tested; on iOS `embeddedNodeRuntimeEntryPointSupported` is false |
 | Web | no native library; `ensureInitialized()` returns false and native calls throw |
 
