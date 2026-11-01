@@ -491,7 +491,8 @@ def target_macos_12(app):
     """Xcode 27 builds only for macOS 12.0 or later, while Flutter templates
     before 3.47 target 10.15. Raise the app and every pod to 12.0, writing the
     Podfile that `flutter build` would generate from this SDK's template."""
-    flutter_root = Path(tool("flutter")).resolve().parents[1]
+    # Shims such as fvm or asdf hide the SDK, so ask Flutter where it lives.
+    flutter_root = Path(json.loads(output(["flutter", "--version", "--machine"]))["flutterRoot"])
     podfile = (flutter_root / "packages/flutter_tools/templates/cocoapods/Podfile-macos").read_text()
     podfile, platforms = re.subn(r"^platform :osx, '[0-9.]+'$", "platform :osx, '12.0'", podfile, flags=re.M)
     hook = "    flutter_additional_macos_build_settings(target)\n"
