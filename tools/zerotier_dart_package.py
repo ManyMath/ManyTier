@@ -377,6 +377,8 @@ def verify(args):
     try:
         evidence = Evidence(out, scope="pub archives built locally; nothing uploaded")
         evidence["stage"], staged_files = stage(args)
+        require(args.allow_dirty or not evidence["stage"]["source_dirty"],
+                "commit or stash changes to the packaged sources, or pass --allow-dirty")
         evidence.write()
 
         env = isolated_env(out)
@@ -706,6 +708,7 @@ def main():
     commands.add_parser("stage", help="regenerate packages/zerotier_flutter/rust")
     checker = commands.add_parser("verify", help="stage, build the pub archive and consume it")
     checker.add_argument("--output", type=Path, required=True, help="fresh evidence directory")
+    checker.add_argument("--allow-dirty", action="store_true", help="package uncommitted changes (recorded)")
     consumer = commands.add_parser("consume", help="consume archives built elsewhere")
     consumer.add_argument("--archive", type=Path, required=True, help="zerotier archive")
     consumer.add_argument("--sha256", help="expected zerotier archive checksum")
