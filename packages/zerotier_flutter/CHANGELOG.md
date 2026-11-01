@@ -5,3 +5,5 @@
   Windows, bundles it where `package:zerotier` finds it, and re-exports the
   `zerotier` API with `ZerotierFlutter.ensureInitialized()`.
 - No precompiled binaries: every build compiles the Rust sources.
+- The bundled Rust sources are MIT, except files ported from ZeroTier One,
+  which are under the Apache License 2.0 and listed in `rust/NOTICE`.

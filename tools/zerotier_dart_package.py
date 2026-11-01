@@ -67,7 +67,8 @@ cargokit builds it during Flutter builds. To build it directly:
 `DEPENDENCIES.md` lists the crates linked into the library, and those used
 only while building it, with their declared licenses. Applications that
 distribute the built library must comply with the licenses of the linked
-crates as well as LICENSE and NOTICE here.
+crates as well as LICENSE, LICENSE-APACHE and NOTICE here. NOTICE names the
+files ported from ZeroTier One, which are under the Apache License 2.0.
 """
 
 
@@ -208,6 +209,7 @@ def stage(args):
         manifest.write("\n".join(lines) + "\n")
 
     shutil.copyfile(ROOT / "LICENSE", RUST / "LICENSE")
+    shutil.copyfile(ROOT / "LICENSE-APACHE", RUST / "LICENSE-APACHE")
     shutil.copyfile(ROOT / "NOTICE", RUST / "NOTICE")
     (RUST / "README.md").write_text(NATIVE_README)
     (RUST / "cargokit.yaml").write_text(CARGOKIT_OPTIONS)
@@ -466,12 +468,15 @@ def check_plugin_archive(names, extracted, staged_files):
     require(not unexpected, f"zerotier_flutter archive contains unexpected files: {unexpected}")
     for relative in staged_files:
         require(relative in names, f"zerotier_flutter archive is missing {relative}")
-    for relative in ("rust/Cargo.toml", "rust/Cargo.lock", "rust/src/lib.rs", "rust/DEPENDENCIES.md",
+    for relative in ("rust/Cargo.toml", "rust/Cargo.lock", "rust/src/lib.rs", "rust/DEPENDENCIES.md", "rust/LICENSE-APACHE",
+                     "rust/crates/zerotier-crypto/LICENSE-APACHE", "rust/crates/zerotier-node/LICENSE-APACHE",
                      "rust/crates/zerotier-protocol/data/planet.bin", "linux/CMakeLists.txt",
                      "windows/CMakeLists.txt", "android/build.gradle", "ios/zerotier_flutter.podspec",
                      "macos/zerotier_flutter.podspec", "cargokit/cmake/cargokit.cmake", "cargokit/LICENSE"):
         require(relative in names, f"zerotier_flutter archive is missing {relative}")
     require((extracted / "rust/NOTICE").read_bytes() == (ROOT / "NOTICE").read_bytes(), "archived rust/NOTICE differs")
+    require((extracted / "rust/LICENSE-APACHE").read_bytes() == (ROOT / "LICENSE-APACHE").read_bytes(),
+            "archived rust/LICENSE-APACHE differs")
     require((extracted / "rust/crates/zerotier-protocol/data/planet.bin").read_bytes()
             == (ROOT / "tests/fixtures/planet.bin").read_bytes(), "archived planet fixture differs")
     # Every published cargokit file must carry the pinned, reviewed bytes.

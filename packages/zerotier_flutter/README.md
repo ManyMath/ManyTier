@@ -87,7 +87,9 @@ exactly those places, so no `libraryPath` or environment variable is needed.
 
 ## License
 
-MIT; see `LICENSE`. `NOTICE` covers the package identity, the bundled Rust
-sources (whose own notice is `rust/NOTICE`) and the vendored cargokit.
+MIT; see `LICENSE`. Portions of the bundled Rust sources are ported from
+ZeroTier One and are under the Apache License 2.0 (`rust/LICENSE-APACHE`);
+`rust/NOTICE` names those files. `NOTICE` covers the package identity, the
+bundled Rust sources and the vendored cargokit.
 `rust/DEPENDENCIES.md` lists the licenses of the crates linked into the
 native library.

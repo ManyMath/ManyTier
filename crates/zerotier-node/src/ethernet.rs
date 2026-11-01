@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+// Portions are ported from ZeroTier One 1.14.x (node/MAC.hpp),
+// Copyright (c) 2019 ZeroTier, Inc. Its Business Source License 1.1
+// converted to the Apache License, Version 2.0 on 2026-01-01. Translated
+// to Rust and modified for ManyTier; see LICENSE-APACHE and NOTICE.
+
 /// Ethernet frame parsing, virtual MAC derivation, and ethertype constants.
 ///
 /// The virtual MAC derivation algorithm is a direct port of ZeroTierOne

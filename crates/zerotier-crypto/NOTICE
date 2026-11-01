@@ -9,6 +9,21 @@ library basename are retained for compatibility; C symbols remain manytier_*.
 Project source is distributed under the MIT license in LICENSE. Dependencies
 retain their own licenses, identified by their manifests and Cargo.lock.
 
+Portions of the manytier-crypto and manytier-node packages are ported from
+ZeroTier One 1.14.x, Copyright (c) 2019 ZeroTier, Inc. ZeroTier One was
+released under the Business Source License 1.1, whose Change Date of
+2026-01-01 made it available under the Apache License, Version 2.0. Those
+portions are translated to Rust and modified for ManyTier, are distributed
+under the Apache License, Version 2.0 (LICENSE-APACHE), and are marked with
+an SPDX header in each file:
+  manytier-crypto: src/aes_gmac_siv.rs (node/AES.cpp, node/AES.hpp),
+                   src/memory_hard.rs (node/Identity.cpp)
+  manytier-node:   src/filter.rs (node/Network.cpp),
+                   src/controller/rules.rs (node/Tag.cpp, node/Capability.cpp),
+                   src/ethernet.rs (node/MAC.hpp)
+Other references to ZeroTier One describe wire formats and constants that
+ManyTier matches for interoperability.
+
 The protocol package includes data/planet.bin, the existing default network
 definition extracted from an official ZeroTier installation, as documented
 in src/world.rs. It contains upstream root-server identities and endpoints.

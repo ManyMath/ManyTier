@@ -12,6 +12,8 @@ import tomllib
 
 
 PARTS = ("crypto", "protocol", "node", "service", "ffi", "cli")
+# Packages with portions ported from ZeroTier One under Apache-2.0 (see NOTICE).
+APACHE_PARTS = ("crypto", "node")
 
 
 def require(condition, message):
@@ -51,7 +53,7 @@ def main():
         package = manifest["package"]
         require(package["name"] == f"manytier-{part}", "Unexpected package identity")
         versions[package["name"]] = package["version"]
-        for name in ("LICENSE", "NOTICE"):
+        for name in ("LICENSE", "NOTICE", *(("LICENSE-APACHE",) if part in APACHE_PARTS else ())):
             require((directory / name).read_bytes() == (root / name).read_bytes(),
                     f"{directory / name} differs from the workspace copy")
     planet = (root / "tests/fixtures/planet.bin").read_bytes()
@@ -80,7 +82,7 @@ def main():
                 member = payload.getmember(f"{prefix}/{relative}")
                 require(member.isfile(), f"Archive entry {relative} is not a regular file")
                 return payload.extractfile(member).read()
-            for filename in ("LICENSE", "NOTICE"):
+            for filename in ("LICENSE", "NOTICE", *(("LICENSE-APACHE",) if part in APACHE_PARTS else ())):
                 require(read(filename) == (root / filename).read_bytes(), f"Wrong archived {filename}")
             manifest = tomllib.loads(read("Cargo.toml").decode())
             require(manifest["package"]["name"] == name, "Wrong archived package identity")

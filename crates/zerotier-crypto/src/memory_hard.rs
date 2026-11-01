@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+// Portions are ported from ZeroTier One 1.14.x (node/Identity.cpp),
+// Copyright (c) 2019 ZeroTier, Inc. Its Business Source License 1.1
+// converted to the Apache License, Version 2.0 on 2026-01-01. Translated
+// to Rust and modified for ManyTier; see LICENSE-APACHE and NOTICE.
+
 /// Memory-hard proof-of-work hash for ZeroTier V1 identity address derivation.
 ///
 /// This implements the algorithm from ZeroTierOne/node/Identity.cpp

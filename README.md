@@ -125,4 +125,6 @@ pushes do not publish. No registry publication runs in these workflows.
 
 ## License
 
-MIT: see [LICENSE](LICENSE).
+MIT: see [LICENSE](LICENSE). Files ported from ZeroTier One, listed in
+[NOTICE](NOTICE), are under the Apache License 2.0: see
+[LICENSE-APACHE](LICENSE-APACHE).
