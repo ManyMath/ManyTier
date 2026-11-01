@@ -82,7 +82,7 @@ exactly those places, so no `libraryPath` or environment variable is needed.
 | macOS arm64 | tested: a fresh app built from the published archives (Xcode 27.1, CocoaPods 1.17) loads the bundled library and runs a node |
 | Windows x64 | tested: a fresh app built from the published archives (Visual Studio Build Tools 2026) loads the bundled `zerotier_ffi.dll` and runs a node |
 | Android | tested: a fresh app built from the published archives runs the integration test on an x86_64 emulator, and its release APK (arm64-v8a, armeabi-v7a, x86_64) loads the bundled library |
-| iOS | builds are configured but not tested; on iOS `embeddedNodeRuntimeEntryPointSupported` is false |
+| iOS | tested: a fresh app built from the published archives (Xcode 27.0) runs the integration test on an iPhone simulator, and an unsigned device build links the library into the framework; `embeddedNodeRuntimeEntryPointSupported` is false on iOS |
 | Web | no native library; `ensureInitialized()` returns false and native calls throw |
 
 ## License
