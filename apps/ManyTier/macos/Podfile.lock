@@ -1,0 +1,22 @@
+PODS:
+  - FlutterMacOS (1.0.0)
+  - zerotier_flutter (0.0.2):
+    - FlutterMacOS
+
+DEPENDENCIES:
+  - FlutterMacOS (from `Flutter/ephemeral`)
+  - zerotier_flutter (from `Flutter/ephemeral/.symlinks/plugins/zerotier_flutter/macos`)
+
+EXTERNAL SOURCES:
+  FlutterMacOS:
+    :path: Flutter/ephemeral
+  zerotier_flutter:
+    :path: Flutter/ephemeral/.symlinks/plugins/zerotier_flutter/macos
+
+SPEC CHECKSUMS:
+  FlutterMacOS: c232990155153907050900a2e175c7773903ba4e
+  zerotier_flutter: 186f6cb448092bf2486f160be28895d7a0b8b2cf
+
+PODFILE CHECKSUM: 318adae8d3d090ac95585703a2c30eada9998ca3
+
+COCOAPODS: 1.17.0

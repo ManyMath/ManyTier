@@ -1,0 +1,10 @@
+// Build settings for the PacketTunnel extension. Deliberately does not include the Pods xcconfig,
+// so the extension does not link the plugin frameworks.
+#include? "../Flutter/ephemeral/Flutter-Generated.xcconfig"
+#include "../Runner/Configs/Warnings.xcconfig"
+
+// The project level configs include Pods-Runner, which sets these for the app.
+// Reset them so the extension links only its own frameworks.
+OTHER_LDFLAGS =
+FRAMEWORK_SEARCH_PATHS =
+HEADER_SEARCH_PATHS =
