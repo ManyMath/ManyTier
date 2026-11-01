@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -486,6 +487,24 @@ def check_plugin_archive(names, extracted, staged_files):
             f"archive omits pinned cargokit files: {missing}")
 
 
+def target_macos_12(app):
+    """Xcode 27 builds only for macOS 12.0 or later, while Flutter templates
+    before 3.47 target 10.15. Raise the app and every pod to 12.0, writing the
+    Podfile that `flutter build` would generate from this SDK's template."""
+    flutter_root = Path(tool("flutter")).resolve().parents[1]
+    podfile = (flutter_root / "packages/flutter_tools/templates/cocoapods/Podfile-macos").read_text()
+    podfile, platforms = re.subn(r"^platform :osx, '[0-9.]+'$", "platform :osx, '12.0'", podfile, flags=re.M)
+    hook = "    flutter_additional_macos_build_settings(target)\n"
+    require(platforms == 1 and podfile.count(hook) == 1, "unexpected Flutter macOS Podfile template")
+    podfile = podfile.replace(hook, hook + "    target.build_configurations.each { |config| "
+                              "config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '12.0' }\n")
+    (app / "macos" / "Podfile").write_text(podfile)
+    project = app / "macos" / "Runner.xcodeproj" / "project.pbxproj"
+    text, count = re.subn(r"MACOSX_DEPLOYMENT_TARGET = [0-9.]+;", "MACOSX_DEPLOYMENT_TARGET = 12.0;", project.read_text())
+    require(count, "Runner project has no macOS deployment target")
+    project.write_text(text)
+
+
 def consume_archives(archives, out, env, evidence, staged_files, live_service, flutter):
     evidence["host"] = {"platform": sys.platform, "machine": platform.machine(),
                         "dart": output(["dart", "--version"]).strip(),
@@ -572,6 +591,8 @@ def flutter_consumer(out, core, plugin, env, log):
     run(["flutter", "pub", "get"], cwd=app, env=env, log=log)
     lock = (app / "pubspec.lock").read_text()
     require("source: git" not in lock and "manymath.com" not in lock, "Flutter consumer resolved a git dependency")
+    if device == "macos":
+        target_macos_12(app)
     run(["flutter", "build", device, "--debug"], cwd=app, env=env, log=log)
     bundled = {
         "linux": "build/linux/*/debug/bundle/lib/libzerotier_ffi.so",
