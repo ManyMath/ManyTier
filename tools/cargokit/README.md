@@ -33,13 +33,14 @@ inventories and SHA256s, rebase each declared patch, and review the changed fina
 inventory. Generate a NEW output directory; compare it with the installed tree,
 then copy only the reviewed managed files and remove only reviewed obsolete files
 in a clean maintenance checkout. Never copy generated cache directories. Run the
-fixture suite, `--check` with the new recipe, actual pub archive consumers, and
-relevant platform CI before a guarded private commit/push. GitHub mirroring and
+`--check` with the new recipe, the actual pub archive consumers
+(`tools/zerotier_dart_package.py verify`) and relevant platform CI before a guarded private commit/push. GitHub mirroring and
 publication remain owner-only steps. Do not drop a local patch merely because an
 upstream update makes it fail to apply.
 
-The source is unchanged by this initial provenance rollout. The three Sound
-patch groups preserve existing Windows symlink/PowerShell support, Gradle9
-ExecOperations, and suppression of the Apple environment dump. The independent
-native payload gate forces source compilation regardless of ancestor user cache
-or prebuilt preferences.
+This is the same pinned export, recipe and patches as the other ManyMath
+plugins (copied from the sound repository). The three patches, listed in
+`tools/CARGOKIT_PATCHES.md`, preserve Windows symlink/PowerShell support,
+Gradle 9 ExecOperations, and suppression of the Apple environment dump. The
+archive gate forces source compilation regardless of user cache or prebuilt
+preferences.

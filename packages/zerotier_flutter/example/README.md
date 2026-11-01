@@ -7,3 +7,6 @@ stored.
 
     flutter run
     flutter test integration_test
+
+The example resolves through the ManyTier repository's pub workspace
+(`resolution: workspace`); run it from a checkout of that repository.

@@ -50,8 +50,8 @@ try {
 
 `discoverAuthToken()` only looks in ManyTier locations: `~/.manytier/`,
 `./manytier-data/` and `/var/lib/manytier/`. It returns `null` on the web and
-when no candidate file can be read; a token file that is not valid UTF-8
-throws `FormatException`. For `zerotier-one`, read its
+when no candidate file can be read or decoded, skipping any that cannot.
+For `zerotier-one`, read its
 `authtoken.secret` yourself, which usually requires elevated permissions.
 
 Every method throws one of three exceptions:
@@ -131,10 +131,11 @@ cargokit, for Android, iOS, Linux, macOS and Windows, and bundle the library
 where the loader below finds it.
 
 A Dart program without Flutter builds the same sources with cargo. `dart pub
-unpack` fetches them without adding the plugin to your app:
+unpack --no-resolve` fetches them without adding the plugin to your app and
+without resolving its Flutter dependencies:
 
 ```bash
-dart pub unpack zerotier_flutter
+dart pub unpack --no-resolve zerotier_flutter
 cargo build --release --locked --manifest-path zerotier_flutter-0.0.2/rust/Cargo.toml
 # Linux shown; use libzerotier_ffi.dylib on macOS, zerotier_ffi.dll on Windows.
 export MANYTIER_FFI_LIBRARY=$PWD/zerotier_flutter-0.0.2/rust/target/release/libzerotier_ffi.so
@@ -284,7 +285,7 @@ is not part of this package.
 | Linux x64 | tested against a live `manytier service` | tested: built from the archive, consumer tests pass |
 | macOS arm64 | tested against a live `manytier service` | tested: built from the archive, consumer tests pass |
 | Windows x64 | expected to work (pure Dart) | tested: built from the archive, consumer tests pass |
-| Android, iOS | not tested | not supported by this release: no packaging, not tested; on iOS `embeddedNodeRuntimeEntryPointSupported` is false |
+| Android, iOS | not tested | through `zerotier_flutter`, which builds and bundles the library and is tested on an Android emulator and an iOS simulator; on iOS `embeddedNodeRuntimeEntryPointSupported` is false |
 | Web | compiles; see [Browsers](#browsers) | unsupported: entry points throw `EmbeddedNodeException` |
 
 Also not supported: protocol V2, TUN or VPN backends of any kind, and
