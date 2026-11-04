@@ -32,7 +32,7 @@ jobs:
           toolchain: 1.94.0
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
   test:
     name: Test
@@ -43,7 +43,7 @@ jobs:
         with:
           toolchain: 1.94.0
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --all
+      - run: cargo test --locked --all
 
   wasm-check:
     name: WASM Compilation Check
@@ -56,11 +56,11 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - name: Check manytier-crypto (wasm32-unknown-unknown)
-        run: cargo check --target wasm32-unknown-unknown -p manytier-crypto --no-default-features
+        run: cargo check --locked --target wasm32-unknown-unknown -p manytier-crypto --no-default-features
       - name: Check manytier-protocol (wasm32-unknown-unknown)
-        run: cargo check --target wasm32-unknown-unknown -p manytier-protocol --no-default-features
+        run: cargo check --locked --target wasm32-unknown-unknown -p manytier-protocol --no-default-features
       - name: Check manytier-node (wasm32-unknown-unknown)
-        run: cargo check --target wasm32-unknown-unknown -p manytier-node --no-default-features
+        run: cargo check --locked --target wasm32-unknown-unknown -p manytier-node --no-default-features
 
   wasm-test:
     name: WASM Test (wasm-pack test --node)
@@ -107,11 +107,11 @@ jobs:
           targets: wasm32-wasip1
       - uses: Swatinem/rust-cache@v2
       - name: Check manytier-crypto (wasm32-wasip1)
-        run: cargo check --target wasm32-wasip1 -p manytier-crypto --no-default-features
+        run: cargo check --locked --target wasm32-wasip1 -p manytier-crypto --no-default-features
       - name: Check manytier-protocol (wasm32-wasip1)
-        run: cargo check --target wasm32-wasip1 -p manytier-protocol --no-default-features
+        run: cargo check --locked --target wasm32-wasip1 -p manytier-protocol --no-default-features
       - name: Check manytier-node (wasm32-wasip1)
-        run: cargo check --target wasm32-wasip1 -p manytier-node --no-default-features
+        run: cargo check --locked --target wasm32-wasip1 -p manytier-node --no-default-features
 
   docker-build:
     name: Docker Build & Smoke Test

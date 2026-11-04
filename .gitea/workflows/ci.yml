@@ -71,6 +71,8 @@ jobs:
           cargo --version
       - run: cargo test --locked --all
       - run: python3 tests/shadow/test_cleanup.py
+      - name: Verify the ManyTier.com font notices
+        run: bash apps/ManyTier.com/tool/verify_site.sh
       - name: Verify private crate archives and dependency closure
         run: |
           candidate_root="$(mktemp -d)"
@@ -190,6 +192,11 @@ jobs:
           test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
           test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
       - uses: actions/checkout@v4
+      - name: Assert the pinned Flutter framework and Dart SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter --version --machine | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["frameworkVersion"]=="3.47.2" and d["dartSdkVersion"].startswith("3.13.2"), d'
       # Native loading and handle ownership are covered by dart-package.
       - name: Analyze and test the application
         shell: bash
@@ -218,6 +225,11 @@ jobs:
           dart --version
           flutter --version
           command -v xvfb-run
+      - name: Assert the pinned Flutter framework and Dart SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter --version --machine | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["frameworkVersion"]=="3.47.2" and d["dartSdkVersion"].startswith("3.13.2"), d'
       - name: Verify the vendored Cargokit against its pinned fork revision
         shell: bash
         run: |
