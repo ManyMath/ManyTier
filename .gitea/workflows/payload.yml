@@ -1,0 +1,67 @@
+name: Private zerotier_flutter payload verification
+
+# Builds the pub archives for zerotier and zerotier_flutter from this checkout,
+# extracts them read-only, and builds a fresh Flutter consumer and runs a Dart
+# consumer against the bundled native library. Nothing is published.
+on:
+  push:
+    branches: [main, "maintenance/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_HOME: ${{ runner.temp }}/manytier-payload-cargo-${{ github.run_id }}
+  CARGO_BUILD_JOBS: "3"
+  DASH__SUPPRESS_ANALYTICS: "true"
+  FLUTTER_SUPPRESS_ANALYTICS: "true"
+  CI: "true"
+  DO_NOT_TRACK: "1"
+
+jobs:
+  linux:
+    name: Actual pub archives and native consumers
+    runs-on: manymath-maintenance-linux-x64
+    timeout-minutes: 60
+    steps:
+      - name: Require the private primary forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_SERVER_URL%/}" = "https://git.manymath.com"
+          test "$GITHUB_REPOSITORY" = "sneurlax/manytier"
+      - uses: actions/checkout@v4
+      - name: Assert the pinned Flutter framework and Dart SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter --version --machine | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["frameworkVersion"]=="3.47.2" and d["dartSdkVersion"].startswith("3.13.2"), d'
+      - name: Verify the vendored Cargokit against its pinned fork revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_root="$(mktemp -d)"
+          trap 'rm -rf "$source_root"' EXIT
+          git -c core.hooksPath=/dev/null clone --quiet --no-checkout ssh://git@git.manymath.com:2222/sneurlax/cargokit.git "$source_root/fork"
+          python3 tools/cargokit_sync.py --manifest tools/cargokit/manifest.json --source "$source_root/fork" --check packages/zerotier_flutter/cargokit
+      - name: Record provisioned toolchains
+        run: |
+          python3 --version
+          dart --version
+          flutter --version
+          cargo --version
+          rustup run stable rustc --version
+      - name: Payload regression fixtures
+        run: python3 -m unittest discover -s tools/tests -v
+      - name: Candidate and hosted archives with native consumers
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_root="$(mktemp -d)"
+          python3 tools/native_payload.py --config tools/payload.json --mode candidate --output "$evidence_root/candidate"
+          # zerotier 0.0.2 is on pub.dev, so this resolves it from there.
+          python3 tools/native_payload.py --config tools/payload.json --mode hosted --output "$evidence_root/hosted"
+          cat "$evidence_root/candidate/evidence.json" "$evidence_root/hosted/evidence.json"
+          echo "Private candidate archives and logs retained on the runner at $evidence_root"
