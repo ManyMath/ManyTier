@@ -1,0 +1,81 @@
+{
+  "dart_sdk": "3.13.2",
+  "native_payload_sha256": "9ca118e5e23a5ac7e170e766566adef1b29a660cb18829f4ddeff6da00e50cf3",
+  "prepare": [
+    "python3",
+    "tools/stage_native.py"
+  ],
+  "packages": [
+    {
+      "name": "zerotier",
+      "path": "packages/zerotier",
+      "required": [
+        "LICENSE",
+        "NOTICE",
+        "lib/zerotier.dart",
+        "lib/embedded.dart",
+        "lib/native.dart",
+        "lib/virtual_network.dart"
+      ]
+    },
+    {
+      "name": "zerotier_flutter",
+      "path": "packages/zerotier_flutter",
+      "required": [
+        "LICENSE",
+        "NOTICE",
+        "lib/zerotier_flutter.dart",
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/src/lib.rs",
+        "rust/LICENSE",
+        "rust/LICENSE-APACHE",
+        "rust/NOTICE",
+        "rust/DEPENDENCIES.md",
+        "rust/cargokit.yaml",
+        "rust/crates/zerotier-crypto/Cargo.toml",
+        "rust/crates/zerotier-protocol/Cargo.toml",
+        "rust/crates/zerotier-protocol/data/planet.bin",
+        "rust/crates/zerotier-node/Cargo.toml",
+        "cargokit/cmake/cargokit.cmake",
+        "cargokit/LICENSE",
+        "cargokit/VENDOR_PROVENANCE.json"
+      ],
+      "contracts": {
+        "linux/CMakeLists.txt": "apply_cargokit(${PROJECT_NAME} ../rust zerotier_ffi",
+        "windows/CMakeLists.txt": "apply_cargokit(${PROJECT_NAME} ../rust zerotier_ffi",
+        "android/build.gradle": "manifestDir = \"../rust\"",
+        "ios/zerotier_flutter.podspec": "build_pod.sh\" ../rust zerotier_ffi",
+        "macos/zerotier_flutter.podspec": "build_pod.sh\" ../rust zerotier_ffi"
+      },
+      "provenance": [
+        "cargokit/VENDOR_PROVENANCE.json"
+      ]
+    }
+  ],
+  "flutter_package": "zerotier_flutter",
+  "dart_package": "zerotier",
+  "hosted_dart_constraint": "^0.0.2",
+  "library_name": "libzerotier_ffi.so",
+  "library_environment": "MANYTIER_FFI_LIBRARY",
+  "flutter_main": "import 'package:flutter/material.dart';\nimport 'package:zerotier_flutter/zerotier_flutter.dart';\n\nvoid main() {\n  WidgetsFlutterBinding.ensureInitialized();\n  ZerotierFlutter.ensureInitialized();\n  runApp(const MaterialApp(home: Text('zerotier_flutter')));\n}\n",
+  "dart_main": "import 'dart:io';\nimport 'package:zerotier/embedded.dart';\n\n// The exact bundled file, and only it, is the loaded library.\nvoid expectExactLibrary(String expected) {\n  final mappings = File('/proc/self/maps').readAsLinesSync().where((line) => line.contains('libzerotier_ffi.so')).toList();\n  if (mappings.isEmpty || mappings.any((line) => !line.endsWith(' $expected'))) throw StateError('unexpected native mapping: $mappings');\n}\n\nvoid main() {\n  final expected = File(Platform.environment['MANYTIER_FFI_LIBRARY']!).resolveSymbolicLinksSync();\n  if (!embeddedNodeRuntimeSupported) throw StateError('embedded node unavailable: $embeddedNodeRuntimeUnsupportedReason');\n  final planet = loadNativeDefaultPlanet();\n  expectExactLibrary(expected);\n  final identity = generateNativeIdentitySecret();\n  final session = createNativeEmbeddedNodeSession(identitySecret: identity, planet: planet);\n  try {\n    final address = session.address.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();\n    if (address != identity.split(':').first) throw StateError('node address does not match the generated identity');\n    if (session.bootstrap(1000).where((action) => action.kind == EmbeddedNodeActionKind.sendTo).isEmpty) throw StateError('bootstrap produced no send action');\n  } finally {\n    session.close();\n  }\n  expectExactLibrary(expected);\n  print('Exact native library loaded ($expected); planet load, identity generation, embedded node session and bootstrap passed (no network traffic sent)');\n}\n",
+  "rust_toolchain": "stable",
+  "rust_targets": {
+    "linux": [
+      "x86_64-unknown-linux-gnu"
+    ],
+    "macos": [
+      "{host_arch}-apple-darwin"
+    ],
+    "windows": [
+      "{host_arch}-pc-windows-msvc"
+    ]
+  },
+  "runtime_libraries": {
+    "linux": {
+      "name": "libzerotier_ffi.so",
+      "bundle_dir": "bundle/lib"
+    }
+  }
+}
