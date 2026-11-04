@@ -4,7 +4,7 @@ name: CI
 # Tags and manual dispatch additionally produce PRIVATE candidate artifacts.
 on:
   push:
-    branches: [main, "maintenance/**"]
+    branches: [main, "maintenance/**", "integrate/**"]
     tags: ["v*"]
   workflow_dispatch:
 

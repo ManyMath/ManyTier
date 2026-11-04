@@ -5,7 +5,7 @@ name: Private zerotier_flutter payload verification
 # consumer against the bundled native library. Nothing is published.
 on:
   push:
-    branches: [main, "maintenance/**"]
+    branches: [main, "maintenance/**", "integrate/**"]
   pull_request:
   workflow_dispatch:
 
