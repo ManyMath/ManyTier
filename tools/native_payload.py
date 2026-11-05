@@ -80,20 +80,27 @@ def tree_changes(before, after):
     return changes
 
 
-def make_read_only(root):
-    """chmod -R a-w; returns the original modes so they can be restored."""
+def make_read_only(root, keep_directories_writable=False):
+    """chmod -R a-w; returns the original modes so they can be restored.
+
+    Gradle refuses to configure a project whose directory is not writable, so
+    the Android targets keep directories writable and rely on the tree hash to
+    catch any file a build adds, removes or changes.
+    """
     modes = {}
     for current, dirs, files in os.walk(root):
         for path in [Path(current), *(Path(current) / name for name in dirs + files)]:
             if not path.is_symlink() and path not in modes:
                 modes[path] = path.stat().st_mode
     for path, mode in modes.items():
+        if keep_directories_writable and path.is_dir():
+            continue
         path.chmod(mode & ~0o222)
     return modes
 
 
 @contextlib.contextmanager
-def read_only_packages(root, result):
+def read_only_packages(root, result, keep_directories_writable=False):
     """Extracted packages must not be written to by any consumer build.
 
     A pub cache is read-only for practical purposes (and shared between
@@ -102,7 +109,7 @@ def read_only_packages(root, result):
     again afterwards; the hash also catches writers that ignore permissions
     (root, Windows directories). Permissions are restored on every exit.
     """
-    modes = make_read_only(root)
+    modes = make_read_only(root, keep_directories_writable)
     before = tree_entries(root)
     failure = None
     try:
@@ -316,7 +323,7 @@ def main():
             remove_workspace_resolution(extracted)
     packages_read_only = {}
     # Everything below consumes the extracted packages, as it would from a pub cache.
-    with read_only_packages(output / "packages", packages_read_only):
+    with read_only_packages(output / "packages", packages_read_only, args.target in {"apk", "appbundle"}):
         flutter_spec = config["flutter_package"]
         consumer = output / "flutter-consumer"
         run(["flutter", "create", "--no-pub", "--platforms=" + ("android" if args.target in {"apk", "appbundle"} else args.target), "--project-name=payload_consumer", str(consumer)], output, output / "flutter-create.log")
