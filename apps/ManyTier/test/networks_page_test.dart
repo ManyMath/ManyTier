@@ -56,11 +56,12 @@ Finder _textFieldWithPlaceholder(String placeholder) {
 ControllerNetwork _controllerNetwork({
   String id = 'abcdef0123000001',
   String name = 'Earth',
+  bool private = true,
 }) {
   return ControllerNetwork(
     id: id,
     name: name,
-    private: true,
+    private: private,
     creationTime: 0,
     revision: 1,
     multicastLimit: 32,
@@ -92,6 +93,7 @@ ControllerMember _controllerMember({
   String networkId = 'abcdef0123000001',
   bool authorized = false,
   List<String> ipAssignments = const <String>[],
+  String name = 'Laptop',
 }) {
   return ControllerMember(
     id: id,
@@ -100,7 +102,7 @@ ControllerMember _controllerMember({
     ipAssignments: ipAssignments,
     creationTime: 0,
     lastSeen: 0,
-    name: 'Laptop',
+    name: name,
     revision: 1,
     activeBridge: false,
     noAutoAssignIps: false,
@@ -196,7 +198,9 @@ void main() {
       expect(registrar.installs, hasLength(1));
       expect(registrar.installs.single.apiPort, 9993);
       expect(find.text('Login service'), findsOneWidget);
-      expect(find.text('Loaded'), findsOneWidget);
+      // Loaded is the normal state and gets no badge.
+      expect(find.text('Loaded'), findsNothing);
+      expect(find.text('Not loaded'), findsNothing);
 
       final remove = find.widgetWithText(MButton, 'Remove login service');
       expect(tester.widget<MButton>(remove).onPressed, isNotNull);
@@ -205,6 +209,23 @@ void main() {
 
       expect(registrar.uninstalls, 1);
       expect(find.text('Login service'), findsNothing);
+    });
+
+    testWidgets('badges a login service that is installed but not loaded', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          FakeManyTierClient(),
+          registrar: FakeServiceRegistrar(installed: true, loaded: false),
+        ),
+      );
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      expect(find.text('Login service'), findsOneWidget);
+      expect(find.text('Not loaded'), findsOneWidget);
+      expect(find.text('Starts the service when you log in.'), findsOneWidget);
     });
 
     testWidgets('does not offer local process start for remote connections', (
@@ -268,9 +289,9 @@ void main() {
       await _useTallSurface(tester);
       await _settle(tester);
 
-      expect(find.text('Embedded runtime'), findsOneWidget);
+      expect(find.text('Embedded node'), findsOneWidget);
       expect(find.text('Native VPN/TUN'), findsOneWidget);
-      expect(find.text('Unavailable'), findsWidgets);
+      expect(find.text('Unavailable'), findsOneWidget);
       expect(
         find.textContaining('Native virtual network devices'),
         findsOneWidget,
@@ -285,6 +306,8 @@ void main() {
       expect(embeddedStarter.starts, hasLength(1));
       expect(embeddedStarter.starts.single.dataDir, '/tmp/manytier-test');
       expect(find.text('faa900da4a'), findsOneWidget);
+      // A running node offers Stop only, not a Start that cannot be pressed.
+      expect(find.text('Start embedded node'), findsNothing);
 
       final stop = find.widgetWithText(MButton, 'Stop embedded node');
       expect(tester.widget<MButton>(stop).onPressed, isNotNull);
@@ -294,6 +317,8 @@ void main() {
 
       expect(embeddedStarter.closes, 1);
       expect(find.text('faa900da4a'), findsNothing);
+      expect(find.text('Start embedded node'), findsOneWidget);
+      expect(find.text('Stop embedded node'), findsNothing);
     });
 
     testWidgets('shows native virtual network support when available', (
@@ -321,11 +346,83 @@ void main() {
 
       expect(find.text('Native VPN/TUN'), findsOneWidget);
       expect(find.text('Available'), findsOneWidget);
-      expect(find.text('Ready'), findsOneWidget);
+    });
+  });
+
+  group('NetworksPage status', () {
+    testWidgets('badges the status only when the node is offline', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient();
+
+      await tester.pumpWidget(_app(client));
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      expect(find.text('abcdef0123'), findsOneWidget);
+      expect(find.text('Online'), findsNothing);
+      expect(find.text('Offline'), findsNothing);
+
+      client.status_ = const ManyTierStatus(
+        address: 'abcdef0123',
+        version: '1.0.0',
+        online: false,
+        publicIdentity: 'abcdef0123:0:pub',
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(NetworksPage)),
+      );
+      await container.read(daemonConnectionProvider.notifier).refresh();
+      await _settle(tester);
+
+      expect(find.text('Offline'), findsOneWidget);
     });
   });
 
   group('NetworksPage networks', () {
+    testWidgets('shows a network status only when it is not OK', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient(
+        networks: <ManyTierNetwork>[
+          const ManyTierNetwork(
+            id: '8056c2e21c000001',
+            name: 'Earth',
+            status: 'OK',
+            assignedAddresses: <String>['10.147.17.5/24'],
+            mac: '',
+            mtu: 2800,
+          ),
+          const ManyTierNetwork(
+            id: '8056c2e21c000002',
+            name: 'Mars',
+            status: 'ACCESS_DENIED',
+            assignedAddresses: <String>[],
+            mac: '',
+            mtu: 2800,
+          ),
+          const ManyTierNetwork(
+            id: '8056c2e21c000003',
+            name: 'Venus',
+            status: 'REQUESTING_CONFIGURATION',
+            assignedAddresses: <String>[],
+            mac: '',
+            mtu: 2800,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(_app(client));
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      expect(find.text('Earth'), findsOneWidget);
+      expect(find.text('OK'), findsNothing);
+      expect(find.text('Access denied'), findsOneWidget);
+      expect(find.text('Requesting configuration'), findsOneWidget);
+      expect(find.text('ACCESS_DENIED'), findsNothing);
+    });
+
     testWidgets('a leave that outlives its row does not touch disposed state', (
       tester,
     ) async {
@@ -370,8 +467,40 @@ void main() {
     });
   });
 
+  group('NetworksPage names', () {
+    testWidgets('shows the ID once when a network or member has no name', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient(
+        networks: <ManyTierNetwork>[
+          const ManyTierNetwork(
+            id: '8056c2e21c000001',
+            name: '',
+            status: 'OK',
+            assignedAddresses: <String>[],
+            mac: '',
+            mtu: 2800,
+          ),
+        ],
+        controllerNetworks: <ControllerNetwork>[_controllerNetwork(name: '')],
+        controllerMembers: <String, List<ControllerMember>>{
+          'abcdef0123000001': <ControllerMember>[_controllerMember(name: '')],
+        },
+      );
+
+      await tester.pumpWidget(_app(client));
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      expect(find.text('(unnamed)'), findsNothing);
+      expect(find.text('8056c2e21c000001'), findsOneWidget);
+      expect(find.text('abcdef0123000001'), findsOneWidget);
+      expect(find.text('feedface01'), findsOneWidget);
+    });
+  });
+
   group('NetworksPage peers', () {
-    testWidgets('renders peer latency text and trend semantics', (
+    testWidgets('renders a peer as its address, role, latency and paths', (
       tester,
     ) async {
       final semantics = tester.ensureSemantics();
@@ -399,11 +528,12 @@ void main() {
         await _settle(tester);
 
         expect(find.text('1122334455'), findsOneWidget);
+        expect(find.text('Root'), findsOneWidget);
         expect(find.text('42 ms'), findsOneWidget);
         expect(find.text('1 path'), findsOneWidget);
         expect(
           find.bySemanticsLabel('Latency trend for 1122334455'),
-          findsOneWidget,
+          findsNothing,
         );
       } finally {
         semantics.dispose();
@@ -432,7 +562,23 @@ void main() {
       expect(find.text('Laptop'), findsOneWidget);
       expect(find.text('feedface01'), findsOneWidget);
       expect(find.text('Pending'), findsOneWidget);
+      expect(find.text('Private'), findsNothing);
       expect(find.text('10.147.17.20'), findsOneWidget);
+    });
+
+    testWidgets('badges a network only when it is public', (tester) async {
+      final client = FakeManyTierClient(
+        controllerNetworks: <ControllerNetwork>[
+          _controllerNetwork(private: false),
+        ],
+      );
+
+      await tester.pumpWidget(_app(client));
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      expect(find.text('Earth'), findsOneWidget);
+      expect(find.text('Public'), findsOneWidget);
     });
 
     testWidgets('authorizes a member and edits IP assignments', (tester) async {
@@ -452,7 +598,9 @@ void main() {
       await tester.tap(authorize);
       await _settle(tester);
 
-      expect(find.text('Authorized'), findsOneWidget);
+      expect(find.text('Pending'), findsNothing);
+      expect(find.text('Authorized'), findsNothing);
+      expect(find.widgetWithText(MButton, 'Deauthorize'), findsOneWidget);
 
       final editIps = find.widgetWithText(MButton, 'Edit IPs');
       await tester.ensureVisible(editIps);

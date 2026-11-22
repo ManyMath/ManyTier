@@ -71,7 +71,8 @@ class NetworksPage extends HookConsumerWidget {
     );
   }
 
-  Widget _connectionBadge(AsyncValue<DaemonConnection> connection) {
+  /// The header reports only the states in which the service is not usable.
+  Widget? _connectionBadge(AsyncValue<DaemonConnection> connection) {
     return switch (connection) {
       AsyncData<DaemonConnection>(:final value) => switch (value) {
         DaemonNotRunning() => const MBadge(
@@ -82,9 +83,7 @@ class NetworksPage extends HookConsumerWidget {
           variant: MBadgeVariant.destructive,
           child: Text('Unauthorized'),
         ),
-        DaemonConnected(:final status) => MBadge(
-          child: Text('Connected ${status.address}'),
-        ),
+        DaemonConnected() => null,
       },
       AsyncError<DaemonConnection>() => const MBadge(
         variant: MBadgeVariant.destructive,
@@ -378,6 +377,10 @@ class _ErrorCard extends ConsumerWidget {
   }
 }
 
+/// Space between two sections of the dashboard. Sections are set apart by
+/// their heading and this gap, not by a box around each.
+const double _sectionGap = 32;
+
 /// The connected dashboard: networks + join on one side, status + peers on
 /// the other (side by side at >= 900 px, stacked below that).
 class _Dashboard extends StatelessWidget {
@@ -391,25 +394,22 @@ class _Dashboard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _NetworksSection(networks: connection.networks),
-        const SizedBox(height: 16),
-        const _JoinCard(),
+        const SizedBox(height: 24),
+        const _JoinForm(),
       ],
     );
     final statusColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _StatusCard(status: connection.status),
-        const _ManagedServiceCard(),
-        const _SystemServiceCard(),
-        const _EmbeddedRuntimeCard(),
-        const SizedBox(height: 16),
-        _PeersSection(
-          peers: connection.peers,
-          latencyHistory: connection.peerLatencyHistory,
-        ),
-        const SizedBox(height: 16),
+        _StatusSection(status: connection.status),
+        const _ManagedServiceSection(),
+        const _LoginServiceSection(),
+        const _EmbeddedNodeSection(),
+        const SizedBox(height: _sectionGap),
+        _PeersSection(peers: connection.peers),
+        const SizedBox(height: _sectionGap),
         const _ControllerSection(),
-        const SizedBox(height: 16),
+        const SizedBox(height: _sectionGap),
         const _MoonsSection(),
       ],
     );
@@ -424,7 +424,7 @@ class _Dashboard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Expanded(child: networksColumn),
-                    const SizedBox(width: 16),
+                    const SizedBox(width: 48),
                     Expanded(child: statusColumn),
                   ],
                 )
@@ -432,7 +432,7 @@ class _Dashboard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     networksColumn,
-                    const SizedBox(height: 16),
+                    const SizedBox(height: _sectionGap),
                     statusColumn,
                   ],
                 ),
@@ -490,8 +490,8 @@ class _LaunchAgentStatus extends StatelessWidget {
   }
 }
 
-class _EmbeddedRuntimeCard extends ConsumerWidget {
-  const _EmbeddedRuntimeCard();
+class _EmbeddedNodeSection extends ConsumerWidget {
+  const _EmbeddedNodeSection();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -507,19 +507,18 @@ class _EmbeddedRuntimeCard extends ConsumerWidget {
     if (!visible) return const SizedBox.shrink();
 
     return const Padding(
-      padding: EdgeInsets.only(top: 16),
-      child: MCard(
-        child: Padding(
-          padding: EdgeInsets.all(20),
-          child: _EmbeddedRuntimePanel(),
-        ),
-      ),
+      padding: EdgeInsets.only(top: _sectionGap),
+      child: _EmbeddedRuntimePanel(section: true),
     );
   }
 }
 
 class _EmbeddedRuntimePanel extends ConsumerWidget {
-  const _EmbeddedRuntimePanel();
+  const _EmbeddedRuntimePanel({this.section = false});
+
+  /// Whether this is a section of the dashboard, with a heading like its
+  /// neighbours, or a part of the not-running view under that view's heading.
+  final bool section;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -539,18 +538,15 @@ class _EmbeddedRuntimePanel extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         MSectionHeader(
-          title: 'Embedded runtime',
-          titleStyle: theme.typography.title,
+          title: 'Embedded node',
+          titleStyle: section ? null : theme.typography.title,
           description: runtime == null
-              ? 'Embedded UDP host is stopped.'
-              : 'Embedded UDP host is listening on '
+              ? 'The embedded node is stopped.'
+              : 'Listening on '
                     '${runtime.config.udpHost}:${runtime.config.udpPort}.',
-          status: MBadge(
-            variant: runtime == null
-                ? MBadgeVariant.outline
-                : MBadgeVariant.secondary,
-            child: Text(runtime == null ? 'Stopped' : runtime.addressHex),
-          ),
+          status: runtime == null
+              ? null
+              : Text(runtime.addressHex, style: theme.typography.code),
         ),
         const SizedBox(height: 8),
         Text(
@@ -559,10 +555,6 @@ class _EmbeddedRuntimePanel extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
         _VirtualNetworkSupportStatus(support: virtualNetworkSupport),
-        if (lifecycle.actionCount > 0) ...<Widget>[
-          const SizedBox(height: 8),
-          Text('Actions observed ${lifecycle.actionCount}', style: muted),
-        ],
         if (unavailableReason != null) ...<Widget>[
           const SizedBox(height: 8),
           Text(unavailableReason, style: muted),
@@ -574,21 +566,20 @@ class _EmbeddedRuntimePanel extends ConsumerWidget {
         const SizedBox(height: 16),
         MActionRow(
           children: <Widget>[
-            MButton(
-              size: MButtonSize.sm,
-              onPressed:
-                  lifecycle.starting ||
-                      runtime != null ||
-                      unavailableReason != null
-                  ? null
-                  : () => ref
-                        .read(embeddedRuntimeLifecycleProvider.notifier)
-                        .start(),
-              child: Text(
-                lifecycle.starting ? 'Starting...' : 'Start embedded node',
-              ),
-            ),
-            if (runtime != null)
+            // One button: the one that applies to the node's state.
+            if (runtime == null)
+              MButton(
+                size: MButtonSize.sm,
+                onPressed: lifecycle.starting || unavailableReason != null
+                    ? null
+                    : () => ref
+                          .read(embeddedRuntimeLifecycleProvider.notifier)
+                          .start(),
+                child: Text(
+                  lifecycle.starting ? 'Starting...' : 'Start embedded node',
+                ),
+              )
+            else
               MButton(
                 variant: MButtonVariant.destructive,
                 size: MButtonSize.sm,
@@ -622,27 +613,19 @@ class _VirtualNetworkSupportStatus extends StatelessWidget {
         _VirtualNetworkSupportView(
           title: 'Probe failed',
           description: '$error',
-          badge: 'Error',
-          badgeVariant: MBadgeVariant.destructive,
         ),
       _ => const _VirtualNetworkSupportView(
         title: 'Checking platform support...',
         description:
             'The embedded node can run without native packet devices, but '
             'joined virtual networks need VPN/TUN support to route OS traffic.',
-        badge: 'Checking',
-        badgeVariant: MBadgeVariant.secondary,
       ),
     };
 
-    return MInsetPanel(
-      padding: const EdgeInsets.all(12),
-      child: MPropertyRow(
-        label: 'Native VPN/TUN',
-        value: Text(view.title),
-        description: view.description,
-        trailing: MBadge(variant: view.badgeVariant, child: Text(view.badge)),
-      ),
+    return MPropertyRow(
+      label: 'Native VPN/TUN',
+      value: Text(view.title),
+      description: view.description,
     );
   }
 }
@@ -651,8 +634,6 @@ class _VirtualNetworkSupportView {
   const _VirtualNetworkSupportView({
     required this.title,
     required this.description,
-    required this.badge,
-    required this.badgeVariant,
   });
 
   factory _VirtualNetworkSupportView.fromSupport(
@@ -663,8 +644,6 @@ class _VirtualNetworkSupportView {
         title: 'Unavailable',
         description:
             support.reason ?? 'Native virtual network devices are unavailable.',
-        badge: 'Unavailable',
-        badgeVariant: MBadgeVariant.outline,
       );
     }
 
@@ -674,19 +653,15 @@ class _VirtualNetworkSupportView {
       description:
           'When the node joins a network, it can route packets through '
           'virtual network devices provided by the operating system.',
-      badge: 'Ready',
-      badgeVariant: MBadgeVariant.primary,
     );
   }
 
   final String title;
   final String description;
-  final String badge;
-  final MBadgeVariant badgeVariant;
 }
 
-class _ManagedServiceCard extends ConsumerWidget {
-  const _ManagedServiceCard();
+class _ManagedServiceSection extends ConsumerWidget {
+  const _ManagedServiceSection();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -700,65 +675,57 @@ class _ManagedServiceCard extends ConsumerWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.only(top: 16),
-      child: MCard(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.only(top: _sectionGap),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          MSectionHeader(
+            title: 'Managed service',
+            description: service.command,
+            descriptionStyle: theme.typography.code,
+            status: Text('PID ${service.pid}', style: muted),
+          ),
+          if (lifecycle.error != null) ...<Widget>[
+            const SizedBox(height: 8),
+            MAlert(
+              variant: MAlertVariant.destructive,
+              message: lifecycle.error!,
+            ),
+          ] else ...<Widget>[
+            const SizedBox(height: 8),
+            Text('Started by this app session.', style: muted),
+          ],
+          const SizedBox(height: 16),
+          MActionRow(
             children: <Widget>[
-              MSectionHeader(
-                title: 'Managed service',
-                description: service.command,
-                descriptionStyle: theme.typography.code,
-                status: MBadge(
-                  variant: MBadgeVariant.secondary,
-                  child: Text('PID ${service.pid}'),
+              MButton(
+                variant: MButtonVariant.destructive,
+                size: MButtonSize.sm,
+                onPressed: lifecycle.canStop
+                    ? () async {
+                        await ref
+                            .read(serviceLifecycleProvider.notifier)
+                            .stop();
+                        if (!context.mounted) return;
+                        await ref
+                            .read(daemonConnectionProvider.notifier)
+                            .refresh();
+                      }
+                    : null,
+                child: Text(
+                  lifecycle.stopping ? 'Stopping...' : 'Stop service',
                 ),
-              ),
-              if (lifecycle.error != null) ...<Widget>[
-                const SizedBox(height: 8),
-                MAlert(
-                  variant: MAlertVariant.destructive,
-                  message: lifecycle.error!,
-                ),
-              ] else ...<Widget>[
-                const SizedBox(height: 8),
-                Text('Started by this app session.', style: muted),
-              ],
-              const SizedBox(height: 16),
-              MActionRow(
-                children: <Widget>[
-                  MButton(
-                    variant: MButtonVariant.destructive,
-                    size: MButtonSize.sm,
-                    onPressed: lifecycle.canStop
-                        ? () async {
-                            await ref
-                                .read(serviceLifecycleProvider.notifier)
-                                .stop();
-                            if (!context.mounted) return;
-                            await ref
-                                .read(daemonConnectionProvider.notifier)
-                                .refresh();
-                          }
-                        : null,
-                    child: Text(
-                      lifecycle.stopping ? 'Stopping...' : 'Stop service',
-                    ),
-                  ),
-                ],
               ),
             ],
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-class _SystemServiceCard extends HookConsumerWidget {
-  const _SystemServiceCard();
+class _LoginServiceSection extends HookConsumerWidget {
+  const _LoginServiceSection();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -782,108 +749,99 @@ class _SystemServiceCard extends HookConsumerWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.only(top: 16),
-      child: MCard(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.only(top: _sectionGap),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
             children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      'Login service',
-                      style: theme.typography.headlineSmall,
-                    ),
-                  ),
-                  MBadge(
-                    variant: snapshot.loaded
-                        ? MBadgeVariant.primary
-                        : MBadgeVariant.secondary,
-                    child: Text(snapshot.loaded ? 'Loaded' : 'Installed'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(snapshot.plistPath, style: theme.typography.code),
-              if (snapshot.command != null) ...<Widget>[
-                const SizedBox(height: 8),
-                Text(snapshot.command!, style: theme.typography.code),
-              ],
-              if (registration.error != null) ...<Widget>[
-                const SizedBox(height: 8),
-                MAlert(
-                  variant: MAlertVariant.destructive,
-                  message: registration.error!,
+              Expanded(
+                child: Text(
+                  'Login service',
+                  style: theme.typography.headlineSmall,
                 ),
-              ] else ...<Widget>[
-                const SizedBox(height: 8),
-                Text('LaunchAgent starts the service at login.', style: muted),
-              ],
-              const SizedBox(height: 16),
-              MActionRow(
-                children: <Widget>[
-                  MButton(
-                    variant: MButtonVariant.destructive,
-                    size: MButtonSize.sm,
-                    onPressed: registration.busy
-                        ? null
-                        : () async {
-                            await ref
-                                .read(serviceRegistrationProvider.notifier)
-                                .uninstall();
-                            if (!context.mounted) return;
-                            await ref
-                                .read(daemonConnectionProvider.notifier)
-                                .refresh();
-                          },
-                    child: Text(
-                      registration.uninstalling
-                          ? 'Removing...'
-                          : 'Remove login service',
-                    ),
-                  ),
-                ],
+              ),
+              // Loaded is the normal state of an installed login service.
+              if (!snapshot.loaded)
+                const MBadge(
+                  variant: MBadgeVariant.secondary,
+                  child: Text('Not loaded'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(snapshot.plistPath, style: theme.typography.code),
+          if (snapshot.command != null) ...<Widget>[
+            const SizedBox(height: 8),
+            Text(snapshot.command!, style: theme.typography.code),
+          ],
+          if (registration.error != null) ...<Widget>[
+            const SizedBox(height: 8),
+            MAlert(
+              variant: MAlertVariant.destructive,
+              message: registration.error!,
+            ),
+          ] else ...<Widget>[
+            const SizedBox(height: 8),
+            Text('Starts the service when you log in.', style: muted),
+          ],
+          const SizedBox(height: 16),
+          MActionRow(
+            children: <Widget>[
+              MButton(
+                variant: MButtonVariant.destructive,
+                size: MButtonSize.sm,
+                onPressed: registration.busy
+                    ? null
+                    : () async {
+                        await ref
+                            .read(serviceRegistrationProvider.notifier)
+                            .uninstall();
+                        if (!context.mounted) return;
+                        await ref
+                            .read(daemonConnectionProvider.notifier)
+                            .refresh();
+                      },
+                child: Text(
+                  registration.uninstalling
+                      ? 'Removing...'
+                      : 'Remove login service',
+                ),
               ),
             ],
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-class _StatusCard extends StatelessWidget {
-  const _StatusCard({required this.status});
+class _StatusSection extends StatelessWidget {
+  const _StatusSection({required this.status});
 
   final ManyTierStatus status;
 
   @override
   Widget build(BuildContext context) {
     final theme = MTheme.of(context);
-    return MCard(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            MSectionHeader(
-              title: 'Status',
-              status: MBadge(
-                variant: status.online
-                    ? MBadgeVariant.primary
-                    : MBadgeVariant.outline,
-                child: Text(status.online ? 'Online' : 'Offline'),
-              ),
-            ),
-            const SizedBox(height: 16),
-            _kv(theme, 'Node address', status.address, code: true),
-            const SizedBox(height: 8),
-            _kv(theme, 'Version', status.version),
-          ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        MSectionHeader(
+          title: 'Status',
+          // Online is the normal state; only its absence is worth a badge.
+          status: status.online
+              ? null
+              : const MBadge(
+                  variant: MBadgeVariant.outline,
+                  child: Text('Offline'),
+                ),
         ),
-      ),
+        const SizedBox(height: 16),
+        _kv(theme, 'Node address', status.address, code: true),
+        const SizedBox(height: 8),
+        _kv(theme, 'Version', status.version),
+      ],
     );
   }
 
@@ -920,17 +878,17 @@ class _NetworksSection extends StatelessWidget {
             alignment: MEmptyStateAlignment.start,
           )
         else
-          for (final ManyTierNetwork network in networks) ...<Widget>[
-            _NetworkCard(network: network),
-            const SizedBox(height: 12),
+          for (int i = 0; i < networks.length; i++) ...<Widget>[
+            if (i > 0) const MDivider(),
+            _NetworkRow(network: networks[i]),
           ],
       ],
     );
   }
 }
 
-class _NetworkCard extends HookConsumerWidget {
-  const _NetworkCard({required this.network});
+class _NetworkRow extends HookConsumerWidget {
+  const _NetworkRow({required this.network});
 
   final ManyTierNetwork network;
 
@@ -939,6 +897,7 @@ class _NetworkCard extends HookConsumerWidget {
     final theme = MTheme.of(context);
     final leaving = useState(false);
     final error = useState<String?>(null);
+    final bool hasName = network.name.isNotEmpty;
 
     Future<void> leave() async {
       final confirmed = await showMConfirmDialog(
@@ -966,65 +925,76 @@ class _NetworkCard extends HookConsumerWidget {
       }
     }
 
-    return MCard(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    network.name.isEmpty ? '(unnamed)' : network.name,
-                    style: theme.typography.body,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                MBadge(
-                  variant: network.status == 'OK'
-                      ? MBadgeVariant.primary
-                      : MBadgeVariant.secondary,
-                  child: Text(network.status),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(network.id, style: theme.typography.code),
-            if (network.assignedAddresses.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 8),
-              Text(
-                network.assignedAddresses.join('  '),
-                style: theme.typography.bodySmall.copyWith(
-                  color: theme.colors.mutedForeground,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                // A network without a name is known by its ID.
+                child: Text(
+                  hasName ? network.name : network.id,
+                  style: hasName
+                      ? theme.typography.body
+                      : theme.typography.code,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-            ],
-            if (error.value != null) ...<Widget>[
-              const SizedBox(height: 8),
-              MAlert(variant: MAlertVariant.destructive, message: error.value!),
-            ],
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                MButton(
-                  variant: MButtonVariant.destructive,
-                  size: MButtonSize.sm,
-                  onPressed: leaving.value ? null : leave,
-                  child: Text(leaving.value ? 'Leaving...' : 'Leave'),
+              // OK is the normal state; only the others are worth a badge.
+              if (network.status != 'OK')
+                MBadge(
+                  variant: MBadgeVariant.secondary,
+                  child: Text(_sentenceCase(network.status)),
                 ),
-              ],
+            ],
+          ),
+          if (hasName) ...<Widget>[
+            const SizedBox(height: 8),
+            Text(network.id, style: theme.typography.code),
+          ],
+          if (network.assignedAddresses.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            Text(
+              network.assignedAddresses.join('  '),
+              style: theme.typography.bodySmall.copyWith(
+                color: theme.colors.mutedForeground,
+              ),
             ),
           ],
-        ),
+          if (error.value != null) ...<Widget>[
+            const SizedBox(height: 8),
+            MAlert(variant: MAlertVariant.destructive, message: error.value!),
+          ],
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: <Widget>[
+              MButton(
+                variant: MButtonVariant.destructive,
+                size: MButtonSize.sm,
+                onPressed: leaving.value ? null : leave,
+                child: Text(leaving.value ? 'Leaving...' : 'Leave'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
 }
 
-class _JoinCard extends HookConsumerWidget {
-  const _JoinCard();
+/// The service reports network statuses and peer roles as constants such
+/// as `ACCESS_DENIED` or `LEAF`; this is the same words in sentence case.
+String _sentenceCase(String constant) {
+  final String words = constant.replaceAll('_', ' ').trim().toLowerCase();
+  if (words.isEmpty) return constant;
+  return '${words[0].toUpperCase()}${words.substring(1)}';
+}
+
+class _JoinForm extends HookConsumerWidget {
+  const _JoinForm();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1056,51 +1026,48 @@ class _JoinCard extends HookConsumerWidget {
       }
     }
 
-    return MCard(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            const MSectionHeader(title: 'Join a network'),
-            const SizedBox(height: 16),
-            MField(
-              label: 'Network ID',
-              focusNode: networkFocus,
-              errorText: invalid ? 'Enter a 16-digit network ID.' : null,
-              child: MTextField(
-                focusNode: networkFocus,
-                controller: controller,
-                placeholder: '16-digit network ID',
-                semanticLabel: 'Network ID',
-                error: invalid,
-                onChanged: (value) => networkId.value = value,
-                onSubmitted: (_) {
-                  if (valid && !joining.value) join();
-                },
-              ),
-            ),
-            if (error.value != null) ...<Widget>[
-              const SizedBox(height: 8),
-              MAlert(variant: MAlertVariant.destructive, message: error.value!),
-            ],
-            const SizedBox(height: 16),
-            MButton(
-              onPressed: valid && !joining.value ? join : null,
-              child: Text(joining.value ? 'Joining...' : 'Join'),
-            ),
-          ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        MSectionHeader(
+          title: 'Join a network',
+          titleStyle: MTheme.of(context).typography.title,
         ),
-      ),
+        const SizedBox(height: 16),
+        MField(
+          label: 'Network ID',
+          focusNode: networkFocus,
+          errorText: invalid ? 'Enter a 16-digit network ID.' : null,
+          child: MTextField(
+            focusNode: networkFocus,
+            controller: controller,
+            placeholder: '16-digit network ID',
+            semanticLabel: 'Network ID',
+            error: invalid,
+            onChanged: (value) => networkId.value = value,
+            onSubmitted: (_) {
+              if (valid && !joining.value) join();
+            },
+          ),
+        ),
+        if (error.value != null) ...<Widget>[
+          const SizedBox(height: 8),
+          MAlert(variant: MAlertVariant.destructive, message: error.value!),
+        ],
+        const SizedBox(height: 16),
+        MButton(
+          onPressed: valid && !joining.value ? join : null,
+          child: Text(joining.value ? 'Joining...' : 'Join'),
+        ),
+      ],
     );
   }
 }
 
 class _PeersSection extends StatelessWidget {
-  const _PeersSection({required this.peers, required this.latencyHistory});
+  const _PeersSection({required this.peers});
 
   final List<ManyTierPeer> peers;
-  final Map<String, List<int>> latencyHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -1116,34 +1083,19 @@ class _PeersSection extends StatelessWidget {
             alignment: MEmptyStateAlignment.start,
           )
         else
-          MCard(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  for (int i = 0; i < peers.length; i++) ...<Widget>[
-                    if (i > 0) const MDivider(),
-                    _PeerRow(
-                      peer: peers[i],
-                      latencyHistory:
-                          latencyHistory[peers[i].address] ?? const <int>[],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
+          for (int i = 0; i < peers.length; i++) ...<Widget>[
+            if (i > 0) const MDivider(),
+            _PeerRow(peer: peers[i]),
+          ],
       ],
     );
   }
 }
 
 class _PeerRow extends StatelessWidget {
-  const _PeerRow({required this.peer, required this.latencyHistory});
+  const _PeerRow({required this.peer});
 
   final ManyTierPeer peer;
-  final List<int> latencyHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -1156,17 +1108,7 @@ class _PeerRow extends StatelessWidget {
       child: Row(
         children: <Widget>[
           Expanded(child: Text(peer.address, style: theme.typography.code)),
-          MBadge(
-            variant: peer.role == 'ROOT'
-                ? MBadgeVariant.secondary
-                : MBadgeVariant.outline,
-            child: Text(peer.role),
-          ),
-          const SizedBox(width: 12),
-          _PeerLatencySparkline(
-            peerAddress: peer.address,
-            samples: latencyHistory,
-          ),
+          Text(_sentenceCase(peer.role), style: muted),
           const SizedBox(width: 12),
           SizedBox(
             width: 72,
@@ -1188,116 +1130,6 @@ class _PeerRow extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-class _PeerLatencySparkline extends StatelessWidget {
-  const _PeerLatencySparkline({
-    required this.peerAddress,
-    required this.samples,
-  });
-
-  final String peerAddress;
-  final List<int> samples;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = MTheme.of(context);
-    return Semantics(
-      label: 'Latency trend for $peerAddress',
-      value: _latencyTrendValue(samples),
-      child: SizedBox(
-        width: 84,
-        height: 24,
-        child: CustomPaint(
-          painter: _PeerLatencySparklinePainter(
-            samples: samples,
-            lineColor: theme.colors.primary,
-            mutedColor: theme.colors.mutedForeground.withValues(alpha: 0.35),
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _latencyTrendValue(List<int> samples) {
-    if (samples.isEmpty) return 'No latency samples';
-    if (samples.length == 1) return '${samples.single} milliseconds';
-    return '${samples.first} to ${samples.last} milliseconds';
-  }
-}
-
-class _PeerLatencySparklinePainter extends CustomPainter {
-  const _PeerLatencySparklinePainter({
-    required this.samples,
-    required this.lineColor,
-    required this.mutedColor,
-  });
-
-  final List<int> samples;
-  final Color lineColor;
-  final Color mutedColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Paint baselinePaint = Paint()
-      ..color = mutedColor
-      ..strokeWidth = 1
-      ..style = PaintingStyle.stroke;
-    final double centerY = size.height / 2;
-    canvas.drawLine(
-      Offset(0, centerY),
-      Offset(size.width, centerY),
-      baselinePaint,
-    );
-
-    if (samples.isEmpty) return;
-
-    final Paint linePaint = Paint()
-      ..color = lineColor
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke;
-    final Paint dotPaint = Paint()
-      ..color = lineColor
-      ..style = PaintingStyle.fill;
-
-    final int minSample = samples.reduce((int a, int b) => a < b ? a : b);
-    final int maxSample = samples.reduce((int a, int b) => a > b ? a : b);
-    final double range = (maxSample - minSample).toDouble();
-    final double stepX = samples.length == 1
-        ? 0
-        : size.width / (samples.length - 1);
-
-    Offset pointAt(int index) {
-      final double normalized = range == 0
-          ? 0.5
-          : (samples[index] - minSample) / range;
-      return Offset(
-        samples.length == 1 ? size.width / 2 : stepX * index,
-        size.height - normalized * size.height,
-      );
-    }
-
-    if (samples.length == 1) {
-      canvas.drawCircle(pointAt(0), 2.5, dotPaint);
-      return;
-    }
-
-    final Path path = Path()..moveTo(pointAt(0).dx, pointAt(0).dy);
-    for (int i = 1; i < samples.length; i++) {
-      final Offset point = pointAt(i);
-      path.lineTo(point.dx, point.dy);
-    }
-    canvas.drawPath(path, linePaint);
-  }
-
-  @override
-  bool shouldRepaint(_PeerLatencySparklinePainter oldDelegate) {
-    return samples != oldDelegate.samples ||
-        lineColor != oldDelegate.lineColor ||
-        mutedColor != oldDelegate.mutedColor;
   }
 }
 
@@ -1354,8 +1186,8 @@ class _ControllerSection extends HookConsumerWidget {
             alignment: MLoadingStateAlignment.start,
           ),
         },
-        const SizedBox(height: 12),
-        const _CreateControllerNetworkCard(),
+        const SizedBox(height: 24),
+        const _CreateControllerNetworkForm(),
       ],
     );
   }
@@ -1373,6 +1205,7 @@ class _ControllerNetworkCard extends HookConsumerWidget {
     final editing = useState(false);
     final error = useState<String?>(null);
     final network = detail.network;
+    final bool hasName = network.name.isNotEmpty;
 
     Future<void> edit() async {
       final ControllerNetworkUpdate? update =
@@ -1440,22 +1273,28 @@ class _ControllerNetworkCard extends HookConsumerWidget {
             Row(
               children: <Widget>[
                 Expanded(
+                  // A network without a name is known by its ID.
                   child: Text(
-                    network.name.isEmpty ? '(unnamed)' : network.name,
-                    style: theme.typography.body,
+                    hasName ? network.name : network.id,
+                    style: hasName
+                        ? theme.typography.body
+                        : theme.typography.code,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                MBadge(
-                  variant: network.private
-                      ? MBadgeVariant.primary
-                      : MBadgeVariant.outline,
-                  child: Text(network.private ? 'Private' : 'Public'),
-                ),
+                // Private is the normal state; a network anyone can join
+                // is the one to point out.
+                if (!network.private)
+                  const MBadge(
+                    variant: MBadgeVariant.outline,
+                    child: Text('Public'),
+                  ),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(network.id, style: theme.typography.code),
+            if (hasName) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(network.id, style: theme.typography.code),
+            ],
             const SizedBox(height: 8),
             Wrap(
               spacing: 12,
@@ -1812,22 +1651,26 @@ class _ControllerMemberRow extends HookConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(
-                      member.name.isEmpty ? member.id : member.name,
-                      style: theme.typography.bodySmall,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 2),
+                    // A member without a name is known by its address.
+                    if (member.name.isNotEmpty) ...<Widget>[
+                      Text(
+                        member.name,
+                        style: theme.typography.bodySmall,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                    ],
                     Text(member.id, style: theme.typography.code),
                   ],
                 ),
               ),
-              MBadge(
-                variant: member.authorized
-                    ? MBadgeVariant.primary
-                    : MBadgeVariant.outline,
-                child: Text(member.authorized ? 'Authorized' : 'Pending'),
-              ),
+              // An authorized member is the normal state, and its
+              // Deauthorize button says so; one waiting is pointed out.
+              if (!member.authorized)
+                const MBadge(
+                  variant: MBadgeVariant.outline,
+                  child: Text('Pending'),
+                ),
             ],
           ),
           if (member.ipAssignments.isNotEmpty) ...<Widget>[
@@ -1916,8 +1759,8 @@ class _EditMemberIpsDialog extends HookWidget {
   }
 }
 
-class _CreateControllerNetworkCard extends HookConsumerWidget {
-  const _CreateControllerNetworkCard();
+class _CreateControllerNetworkForm extends HookConsumerWidget {
+  const _CreateControllerNetworkForm();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1962,62 +1805,54 @@ class _CreateControllerNetworkCard extends HookConsumerWidget {
       }
     }
 
-    return MCard(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Text(
-              'Create controller network',
-              style: theme.typography.headlineSmall,
-            ),
-            const SizedBox(height: 16),
-            MField(
-              label: 'Controller address',
-              focusNode: addressFocus,
-              errorText: addressInvalid
-                  ? 'Enter a 10-digit controller address.'
-                  : null,
-              child: MTextField(
-                focusNode: addressFocus,
-                controller: addressController,
-                placeholder: '10-digit node address',
-                semanticLabel: 'Controller address',
-                error: addressInvalid,
-                onChanged: (value) => address.value = value,
-                onSubmitted: (_) {
-                  if (validAddress && !creating.value) create();
-                },
-              ),
-            ),
-            const SizedBox(height: 12),
-            MField(
-              label: 'Name',
-              focusNode: nameFocus,
-              child: MTextField(
-                focusNode: nameFocus,
-                controller: nameController,
-                placeholder: 'Network name',
-                semanticLabel: 'New controller network name',
-                onChanged: (value) => name.value = value,
-                onSubmitted: (_) {
-                  if (validAddress && !creating.value) create();
-                },
-              ),
-            ),
-            if (error.value != null) ...<Widget>[
-              const SizedBox(height: 8),
-              MAlert(variant: MAlertVariant.destructive, message: error.value!),
-            ],
-            const SizedBox(height: 16),
-            MButton(
-              onPressed: validAddress && !creating.value ? create : null,
-              child: Text(creating.value ? 'Creating...' : 'Create'),
-            ),
-          ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text('Create controller network', style: theme.typography.title),
+        const SizedBox(height: 16),
+        MField(
+          label: 'Controller address',
+          focusNode: addressFocus,
+          errorText: addressInvalid
+              ? 'Enter a 10-digit controller address.'
+              : null,
+          child: MTextField(
+            focusNode: addressFocus,
+            controller: addressController,
+            placeholder: '10-digit node address',
+            semanticLabel: 'Controller address',
+            error: addressInvalid,
+            onChanged: (value) => address.value = value,
+            onSubmitted: (_) {
+              if (validAddress && !creating.value) create();
+            },
+          ),
         ),
-      ),
+        const SizedBox(height: 12),
+        MField(
+          label: 'Name',
+          focusNode: nameFocus,
+          child: MTextField(
+            focusNode: nameFocus,
+            controller: nameController,
+            placeholder: 'Network name',
+            semanticLabel: 'New controller network name',
+            onChanged: (value) => name.value = value,
+            onSubmitted: (_) {
+              if (validAddress && !creating.value) create();
+            },
+          ),
+        ),
+        if (error.value != null) ...<Widget>[
+          const SizedBox(height: 8),
+          MAlert(variant: MAlertVariant.destructive, message: error.value!),
+        ],
+        const SizedBox(height: 16),
+        MButton(
+          onPressed: validAddress && !creating.value ? create : null,
+          child: Text(creating.value ? 'Creating...' : 'Create'),
+        ),
+      ],
     );
   }
 }
@@ -2068,22 +1903,14 @@ class _MoonsSection extends HookConsumerWidget {
                       color: theme.colors.mutedForeground,
                     ),
                   )
-                : MCard(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 8,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          for (int i = 0; i < value.length; i++) ...<Widget>[
-                            if (i > 0) const MDivider(),
-                            _MoonRow(moon: value[i]),
-                          ],
-                        ],
-                      ),
-                    ),
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      for (int i = 0; i < value.length; i++) ...<Widget>[
+                        if (i > 0) const MDivider(),
+                        _MoonRow(moon: value[i]),
+                      ],
+                    ],
                   ),
           AsyncError<List<Moon>>(:final error) => MAlert(
             variant: MAlertVariant.destructive,
@@ -2094,8 +1921,8 @@ class _MoonsSection extends HookConsumerWidget {
             alignment: MLoadingStateAlignment.start,
           ),
         },
-        const SizedBox(height: 12),
-        const _OrbitMoonCard(),
+        const SizedBox(height: 24),
+        const _OrbitMoonForm(),
       ],
     );
   }
@@ -2153,13 +1980,11 @@ class _MoonRow extends HookConsumerWidget {
           Row(
             children: <Widget>[
               Expanded(child: Text(moon.id, style: theme.typography.code)),
-              MBadge(
-                variant: MBadgeVariant.secondary,
-                child: Text(
-                  '${moon.roots.length} root${moon.roots.length == 1 ? '' : 's'}',
-                ),
+              Text(
+                '${moon.roots.length} root${moon.roots.length == 1 ? '' : 's'}',
+                style: muted,
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 12),
               MButton(
                 variant: MButtonVariant.destructive,
                 size: MButtonSize.sm,
@@ -2191,8 +2016,8 @@ class _MoonRow extends HookConsumerWidget {
   }
 }
 
-class _OrbitMoonCard extends HookConsumerWidget {
-  const _OrbitMoonCard();
+class _OrbitMoonForm extends HookConsumerWidget {
+  const _OrbitMoonForm();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2222,42 +2047,40 @@ class _OrbitMoonCard extends HookConsumerWidget {
       }
     }
 
-    return MCard(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            const MSectionHeader(title: 'Orbit a moon'),
-            const SizedBox(height: 16),
-            MField(
-              label: 'Moon ID',
-              focusNode: moonFocus,
-              errorText: invalid ? 'Enter a 16-digit moon ID.' : null,
-              child: MTextField(
-                focusNode: moonFocus,
-                controller: controller,
-                placeholder: '16-digit moon ID',
-                semanticLabel: 'Moon ID',
-                error: invalid,
-                onChanged: (value) => moonId.value = value,
-                onSubmitted: (_) {
-                  if (valid && !orbiting.value) orbit();
-                },
-              ),
-            ),
-            if (error.value != null) ...<Widget>[
-              const SizedBox(height: 8),
-              MAlert(variant: MAlertVariant.destructive, message: error.value!),
-            ],
-            const SizedBox(height: 16),
-            MButton(
-              onPressed: valid && !orbiting.value ? orbit : null,
-              child: Text(orbiting.value ? 'Orbiting...' : 'Orbit'),
-            ),
-          ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        MSectionHeader(
+          title: 'Orbit a moon',
+          titleStyle: MTheme.of(context).typography.title,
         ),
-      ),
+        const SizedBox(height: 16),
+        MField(
+          label: 'Moon ID',
+          focusNode: moonFocus,
+          errorText: invalid ? 'Enter a 16-digit moon ID.' : null,
+          child: MTextField(
+            focusNode: moonFocus,
+            controller: controller,
+            placeholder: '16-digit moon ID',
+            semanticLabel: 'Moon ID',
+            error: invalid,
+            onChanged: (value) => moonId.value = value,
+            onSubmitted: (_) {
+              if (valid && !orbiting.value) orbit();
+            },
+          ),
+        ),
+        if (error.value != null) ...<Widget>[
+          const SizedBox(height: 8),
+          MAlert(variant: MAlertVariant.destructive, message: error.value!),
+        ],
+        const SizedBox(height: 16),
+        MButton(
+          onPressed: valid && !orbiting.value ? orbit : null,
+          child: Text(orbiting.value ? 'Orbiting...' : 'Orbit'),
+        ),
+      ],
     );
   }
 }

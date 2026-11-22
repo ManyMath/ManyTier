@@ -142,67 +142,59 @@ class _AddConnectionForm extends HookConsumerWidget {
       onDone();
     }
 
-    return MCard(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        MField(
+          label: 'Label',
+          focusNode: labelFocus,
+          child: MTextField(
+            focusNode: labelFocus,
+            controller: labelController,
+            placeholder: 'e.g. Home NAS',
+            semanticLabel: 'Connection label',
+            onChanged: (value) => label.value = value,
+          ),
+        ),
+        const SizedBox(height: 12),
+        MField(
+          label: 'Host',
+          focusNode: hostFocus,
+          child: MTextField(
+            focusNode: hostFocus,
+            controller: hostController,
+            placeholder: '127.0.0.1',
+            semanticLabel: 'Host',
+            onChanged: (value) => host.value = value,
+          ),
+        ),
+        const SizedBox(height: 12),
+        MField(
+          label: 'Port',
+          focusNode: portFocus,
+          errorText: portInvalid ? 'Enter a numeric port.' : null,
+          child: MTextField(
+            focusNode: portFocus,
+            controller: portController,
+            placeholder: '9993',
+            semanticLabel: 'Port',
+            error: portInvalid,
+            onChanged: (value) => port.value = value,
+            onSubmitted: (_) => add(),
+          ),
+        ),
+        const SizedBox(height: 16),
+        MDialogActions(
           children: <Widget>[
-            MField(
-              label: 'Label',
-              focusNode: labelFocus,
-              child: MTextField(
-                focusNode: labelFocus,
-                controller: labelController,
-                placeholder: 'e.g. Home NAS',
-                semanticLabel: 'Connection label',
-                onChanged: (value) => label.value = value,
-              ),
+            MButton(
+              variant: MButtonVariant.ghost,
+              onPressed: onDone,
+              child: const Text('Cancel'),
             ),
-            const SizedBox(height: 12),
-            MField(
-              label: 'Host',
-              focusNode: hostFocus,
-              child: MTextField(
-                focusNode: hostFocus,
-                controller: hostController,
-                placeholder: '127.0.0.1',
-                semanticLabel: 'Host',
-                onChanged: (value) => host.value = value,
-              ),
-            ),
-            const SizedBox(height: 12),
-            MField(
-              label: 'Port',
-              focusNode: portFocus,
-              errorText: portInvalid ? 'Enter a numeric port.' : null,
-              child: MTextField(
-                focusNode: portFocus,
-                controller: portController,
-                placeholder: '9993',
-                semanticLabel: 'Port',
-                error: portInvalid,
-                onChanged: (value) => port.value = value,
-                onSubmitted: (_) => add(),
-              ),
-            ),
-            const SizedBox(height: 16),
-            MDialogActions(
-              children: <Widget>[
-                MButton(
-                  variant: MButtonVariant.ghost,
-                  onPressed: onDone,
-                  child: const Text('Cancel'),
-                ),
-                MButton(
-                  onPressed: valid ? add : null,
-                  child: const Text('Add'),
-                ),
-              ],
-            ),
+            MButton(onPressed: valid ? add : null, child: const Text('Add')),
           ],
         ),
-      ),
+      ],
     );
   }
 }
