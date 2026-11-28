@@ -473,6 +473,21 @@ impl Node {
             .find(|n| n.network_id == network_id)
     }
 
+    /// Whether the node is connected to the network, as ZeroTier One decides
+    /// it (Node::processBackgroundTasks): an authenticated packet from a root
+    /// of our planet or of a moon arrived within ZT_PEER_ACTIVITY_TIMEOUT, or
+    /// this node is one of those roots.
+    pub fn online(&self, now_ms: u64) -> bool {
+        let our_address = self.identity.address.as_bytes();
+        self.topology.roots.iter().any(|root| {
+            root == our_address
+                || self.topology.get_peer(root).is_some_and(|peer| {
+                    matches!(peer.state, PeerState::Active { last_receive, .. }
+                        if now_ms.saturating_sub(last_receive) < ZT_PEER_ACTIVITY_TIMEOUT)
+                })
+        })
+    }
+
     fn apply_network_config(&mut self, network_id: u64, dict_data: &[u8]) {
         let our_address = *self.identity.address.as_bytes();
         if let Some(net) = self.find_network_mut(network_id) {
@@ -4126,6 +4141,36 @@ mod tests {
         let node = Node::new(id, &planet, 1).unwrap();
         assert!(!node.topology.roots.is_empty());
         assert!(node.topology.planet.is_some());
+    }
+
+    #[test]
+    fn online_only_while_a_root_was_heard_from_recently() {
+        let planet = make_synthetic_planet();
+        let mut node = Node::new(test_identity(0x01), &planet, 1).unwrap();
+        assert!(!node.online(1000), "no root has answered yet");
+
+        // A leaf answering is not a path to the network.
+        add_active_peer(
+            &mut node,
+            test_identity(0x02),
+            "127.0.0.1:9994".parse().unwrap(),
+            [7; 48],
+        );
+        assert!(!node.online(1000));
+
+        let root = *test_identity(0xe0).address.as_bytes();
+        node.topology.get_peer_mut(&root).unwrap().state =
+            PeerState::new_active([9; 48], 10, 1000, 1000);
+        assert!(node.online(1000));
+        assert!(node.online(1000 + ZT_PEER_ACTIVITY_TIMEOUT - 1));
+        assert!(!node.online(1000 + ZT_PEER_ACTIVITY_TIMEOUT));
+    }
+
+    #[test]
+    fn a_root_is_online_by_itself() {
+        let planet = make_synthetic_planet();
+        let node = Node::new(test_identity(0xe0), &planet, 1).unwrap();
+        assert!(node.online(1000));
     }
 
     #[test]

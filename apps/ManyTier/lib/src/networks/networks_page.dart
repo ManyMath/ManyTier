@@ -802,6 +802,10 @@ class _LoginServiceSection extends HookConsumerWidget {
   }
 }
 
+const String _offlineText =
+    'Offline. No root server is answering, so this node cannot find new '
+    'peers or get network settings.';
+
 class _StatusSection extends StatelessWidget {
   const _StatusSection({required this.status});
 
@@ -815,13 +819,12 @@ class _StatusSection extends StatelessWidget {
       children: <Widget>[
         MSectionHeader(
           title: 'Status',
-          // Online is the normal state; only its absence is worth a badge.
-          status: status.online
-              ? null
-              : const MBadge(
-                  variant: MBadgeVariant.outline,
-                  child: Text('Offline'),
-                ),
+          // Online is the normal state and says nothing; offline is said
+          // once, in words, with what it means.
+          description: status.online ? null : _offlineText,
+          descriptionStyle: theme.typography.bodySmall.copyWith(
+            color: theme.colors.foreground,
+          ),
         ),
         const SizedBox(height: 16),
         _kv(theme, 'Node address', status.address, code: true),

@@ -455,7 +455,7 @@ void main() {
   });
 
   group('NetworksPage status', () {
-    testWidgets('badges the status only when the node is offline', (
+    testWidgets('says the node is offline only when it is', (
       tester,
     ) async {
       final client = FakeManyTierClient();
@@ -466,7 +466,7 @@ void main() {
 
       expect(find.text('abcdef0123'), findsOneWidget);
       expect(find.text('Online'), findsNothing);
-      expect(find.text('Offline'), findsNothing);
+      expect(find.textContaining('Offline'), findsNothing);
 
       client.status_ = const ManyTierStatus(
         address: 'abcdef0123',
@@ -480,7 +480,14 @@ void main() {
       await container.read(daemonConnectionProvider.notifier).refresh();
       await _settle(tester);
 
-      expect(find.text('Offline'), findsOneWidget);
+      expect(
+        find.text(
+          'Offline. No root server is answering, so this node cannot find '
+          'new peers or get network settings.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(MBadge), findsNothing);
     });
   });
 

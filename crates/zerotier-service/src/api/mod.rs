@@ -41,6 +41,14 @@ pub struct AppState {
 /// - /controller/*   -> controller network/member CRUD
 ///
 /// All routes are gated by the auth middleware.
+/// Wall-clock milliseconds, the time base the service runs the node on.
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/status", axum::routing::get(status::get_status))
