@@ -38,6 +38,9 @@ class FakeManyTierClient implements ManyTierClient {
   /// If set, thrown by [orbitMoon]/[deorbitMoon] instead of mutating state.
   ManyTierException? nextActionError;
 
+  /// If set, thrown by [controllerNetworkIds].
+  ManyTierException? controllerError;
+
   /// If set, [leaveNetwork] waits for it before removing the network.
   Completer<void>? leaveGate;
 
@@ -123,6 +126,10 @@ class FakeManyTierClient implements ManyTierClient {
   @override
   Future<List<String>> controllerNetworkIds() async {
     controllerNetworksCalls++;
+    final ManyTierException? error = controllerError;
+    if (error != null) {
+      throw error;
+    }
     return controllerNetworks_
         .map((ControllerNetwork network) => network.id)
         .toList();

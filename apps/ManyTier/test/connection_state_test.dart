@@ -485,7 +485,7 @@ void main() {
       expect(starter.starts, isEmpty);
       expect(
         container.read(serviceLifecycleProvider).error,
-        contains('local daemon'),
+        contains('service on this computer'),
       );
     });
 
@@ -560,7 +560,7 @@ void main() {
       expect(registrar.installs, isEmpty);
       expect(
         container.read(serviceRegistrationProvider).error,
-        contains('local daemon'),
+        contains('service on this computer'),
       );
     });
 

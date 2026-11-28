@@ -71,7 +71,7 @@ class ServiceLifecycleController extends StateNotifier<ServiceLifecycleState> {
   String? unavailableReason(SavedConnection connection) {
     if (!_starter.isSupported) return _starter.unsupportedReason;
     if (!_isLocalHost(connection.host)) {
-      return 'The app can only start and stop a local daemon.';
+      return 'The app can only start and stop a service on this computer.';
     }
     return null;
   }

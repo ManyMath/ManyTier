@@ -119,7 +119,7 @@ ControllerMember _controllerMember({
 
 void main() {
   group('NetworksPage service lifecycle', () {
-    testWidgets('starts the local daemon from the not-running card', (
+    testWidgets('starts the local daemon from the not-running view', (
       tester,
     ) async {
       final starter = FakeServiceStarter();
@@ -138,7 +138,13 @@ void main() {
       await _useTallSurface(tester);
       await _settle(tester);
 
-      expect(find.text('Service not running'), findsWidgets);
+      // Stated once: the page says it, the header does not repeat it.
+      expect(find.text('Service not running'), findsOneWidget);
+      // It says which service: the active connection's address.
+      expect(
+        find.textContaining('could not reach the service at 127.0.0.1:9993.'),
+        findsOneWidget,
+      );
       expect(
         find.textContaining('--data-dir /tmp/manytier-test'),
         findsOneWidget,
@@ -258,12 +264,48 @@ void main() {
       await _settle(tester);
 
       expect(
-        find.textContaining('only start and stop a local daemon'),
+        find.textContaining('only start and stop a service on this computer'),
         findsOneWidget,
       );
       final start = find.widgetWithText(MButton, 'Start service');
       expect(tester.widget<MButton>(start).onPressed, isNull);
       expect(starter.starts, isEmpty);
+    });
+
+    testWidgets('offers nothing the platform cannot do', (tester) async {
+      final client = FakeManyTierClient(
+        statusError: const ServiceUnreachable('connection refused'),
+      );
+
+      await tester.pumpWidget(
+        _app(
+          client,
+          overrides: <Override>[
+            manyTierServiceStarterProvider.overrideWithValue(
+              FakeServiceStarter(supported: false),
+            ),
+            embeddedRuntimeStarterProvider.overrideWithValue(
+              FakeEmbeddedRuntimeStarter(supported: false),
+            ),
+          ],
+        ),
+      );
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      // What is left is the way that works: the command and Retry.
+      // Stated once: the page says it, the header does not repeat it.
+      expect(find.text('Service not running'), findsOneWidget);
+      expect(find.textContaining('Start it in a terminal'), findsOneWidget);
+      expect(find.textContaining('manytier service'), findsOneWidget);
+      expect(find.widgetWithText(MButton, 'Retry'), findsOneWidget);
+
+      expect(find.text('Start service'), findsNothing);
+      expect(find.text('Install at login'), findsNothing);
+      expect(find.text('Embedded node'), findsNothing);
+      expect(find.text('Start embedded node'), findsNothing);
+      expect(find.textContaining('unavailable'), findsNothing);
+      expect(find.textContaining('only available'), findsNothing);
     });
 
     testWidgets('starts and stops the embedded runtime from onboarding', (
@@ -346,6 +388,69 @@ void main() {
 
       expect(find.text('Native VPN/TUN'), findsOneWidget);
       expect(find.text('Available'), findsOneWidget);
+    });
+  });
+
+  group('NetworksPage errors', () {
+    testWidgets('shows what the service said, not the exception', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient(
+        statusError: const ApiError(500, '{"message":"internal error"}'),
+      );
+
+      await tester.pumpWidget(_app(client));
+      await _settle(tester);
+
+      expect(find.text('Service error'), findsOneWidget);
+      expect(find.text('internal error'), findsOneWidget);
+      expect(find.textContaining('ApiError'), findsNothing);
+    });
+
+    testWidgets('says controller mode is off on a node without a controller', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient()
+        ..controllerError = const ApiError(
+          404,
+          '{"message":"controller not enabled"}',
+        );
+
+      await tester.pumpWidget(_app(client));
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      expect(find.textContaining('Controller mode is off'), findsOneWidget);
+      expect(find.textContaining('ApiError'), findsNothing);
+      expect(find.textContaining('controller not enabled'), findsNothing);
+      expect(find.text('Create controller network'), findsNothing);
+    });
+
+    testWidgets('keeps other controller failures as an error', (tester) async {
+      final client = FakeManyTierClient()
+        ..controllerError = const ApiError(500, 'database is locked');
+
+      await tester.pumpWidget(_app(client));
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      expect(find.text('database is locked'), findsOneWidget);
+      expect(find.text('Create controller network'), findsOneWidget);
+    });
+  });
+
+  group('NetworksPage empty states', () {
+    testWidgets('say what is missing', (tester) async {
+      await tester.pumpWidget(_app(FakeManyTierClient()));
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      expect(find.text('No networks joined yet'), findsOneWidget);
+      // The join form below is enough; no hint repeats it.
+      expect(find.textContaining('below'), findsNothing);
+      expect(find.text('Join a network'), findsOneWidget);
+      expect(find.text('No peers yet'), findsOneWidget);
+      expect(find.textContaining('observes'), findsNothing);
     });
   });
 

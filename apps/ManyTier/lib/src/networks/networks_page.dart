@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -28,7 +30,6 @@ class NetworksPage extends HookConsumerWidget {
     return MScaffold(
       header: MAppHeader(
         title: 'ManyTier',
-        status: _connectionBadge(connection),
         actions: <Widget>[
           MButton(
             variant: MButtonVariant.ghost,
@@ -50,14 +51,14 @@ class NetworksPage extends HookConsumerWidget {
       ),
       body: switch (connection) {
         AsyncData<DaemonConnection>(:final value) => switch (value) {
-          DaemonNotRunning() => const _CenteredCard(child: _NotRunningCard()),
-          DaemonUnauthorized() => const _CenteredCard(
-            child: _UnauthorizedCard(),
+          DaemonNotRunning() => const _CenteredState(child: _NotRunningView()),
+          DaemonUnauthorized() => const _CenteredState(
+            child: _UnauthorizedView(),
           ),
           DaemonConnected() => _Dashboard(connection: value),
         },
-        AsyncError<DaemonConnection>(:final error) => _CenteredCard(
-          child: _ErrorCard(error: error),
+        AsyncError<DaemonConnection>(:final error) => _CenteredState(
+          child: _ErrorView(error: error),
         ),
         _ => Center(
           child: Text(
@@ -70,36 +71,17 @@ class NetworksPage extends HookConsumerWidget {
       },
     );
   }
-
-  /// The header reports only the states in which the service is not usable.
-  Widget? _connectionBadge(AsyncValue<DaemonConnection> connection) {
-    return switch (connection) {
-      AsyncData<DaemonConnection>(:final value) => switch (value) {
-        DaemonNotRunning() => const MBadge(
-          variant: MBadgeVariant.outline,
-          child: Text('Service not running'),
-        ),
-        DaemonUnauthorized() => const MBadge(
-          variant: MBadgeVariant.destructive,
-          child: Text('Unauthorized'),
-        ),
-        DaemonConnected() => null,
-      },
-      AsyncError<DaemonConnection>() => const MBadge(
-        variant: MBadgeVariant.destructive,
-        child: Text('Error'),
-      ),
-      _ => const MBadge(
-        variant: MBadgeVariant.secondary,
-        child: Text('Connecting...'),
-      ),
-    };
-  }
 }
 
-/// Centers a single card (the not-running / unauthorized / error states).
-class _CenteredCard extends StatelessWidget {
-  const _CenteredCard({required this.child});
+/// Where a saved connection points, as people type it.
+String _hostPort(SavedConnection settings) =>
+    settings.host.contains(':') && !settings.host.startsWith('[')
+    ? '[${settings.host}]:${settings.port}'
+    : '${settings.host}:${settings.port}';
+
+/// Centers the not-running, unauthorized and error states on the page.
+class _CenteredState extends StatelessWidget {
+  const _CenteredState({required this.child});
 
   final Widget child;
 
@@ -117,8 +99,8 @@ class _CenteredCard extends StatelessWidget {
   }
 }
 
-class _NotRunningCard extends HookConsumerWidget {
-  const _NotRunningCard();
+class _NotRunningView extends HookConsumerWidget {
+  const _NotRunningView();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -133,6 +115,19 @@ class _NotRunningCard extends HookConsumerWidget {
     final unavailableReason = lifecycleController.unavailableReason(settings);
     final registrationUnavailableReason = registrationController
         .unavailableReason(settings);
+    // What this platform can do at all. In a browser, for one, the app cannot
+    // start a process, register a login service or run a node itself, so it
+    // offers none of them. A reason that depends on the connection (a remote
+    // host) is still shown beside its disabled control.
+    final bool canStartService = ref
+        .watch(manyTierServiceStarterProvider)
+        .isSupported;
+    final bool canRegisterService = ref
+        .watch(manyTierServiceRegistrarProvider)
+        .isSupported;
+    final bool canEmbedNode = ref
+        .watch(embeddedRuntimeStarterProvider)
+        .isSupported;
     useEffect(() {
       Future<void>.microtask(
         () => ref.read(serviceRegistrationProvider.notifier).refresh(settings),
@@ -140,239 +135,230 @@ class _NotRunningCard extends HookConsumerWidget {
       return null;
     }, <Object?>[settings.id, settings.host, settings.port]);
 
-    return MCard(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Text('Service not running', style: theme.typography.headlineSmall),
-            const SizedBox(height: 12),
-            Text(
-              'ManyTier could not reach the local control service. '
-              'Start it from this app or in a terminal, then retry:',
-              style: theme.typography.bodySmall.copyWith(
-                color: theme.colors.mutedForeground,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              lifecycleController.commandPreview(settings),
-              style: theme.typography.code,
-            ),
-            const SizedBox(height: 16),
-            _LaunchAgentStatus(
-              registration: registration,
-              unavailableReason: registrationUnavailableReason,
-            ),
-            const SizedBox(height: 16),
-            const _EmbeddedRuntimePanel(),
-            if (unavailableReason != null) ...<Widget>[
-              const SizedBox(height: 12),
-              Text(
-                unavailableReason,
-                style: theme.typography.bodySmall.copyWith(
-                  color: theme.colors.mutedForeground,
-                ),
-              ),
-            ],
-            if (lifecycle.error != null) ...<Widget>[
-              const SizedBox(height: 12),
-              MAlert(
-                variant: MAlertVariant.destructive,
-                message: lifecycle.error!,
-              ),
-            ],
-            const SizedBox(height: 24),
-            MActionRow(
-              children: <Widget>[
-                MButton(
-                  variant: MButtonVariant.outline,
-                  onPressed: () =>
-                      ref.read(daemonConnectionProvider.notifier).refresh(),
-                  child: const Text('Retry'),
-                ),
-                MButton(
-                  onPressed:
-                      lifecycle.starting ||
-                          unavailableReason != null ||
-                          lifecycle.startedService != null
-                      ? null
-                      : () async {
-                          await ref
-                              .read(serviceLifecycleProvider.notifier)
-                              .start(settings);
-                          await Future<void>.delayed(
-                            const Duration(milliseconds: 250),
-                          );
-                          if (!context.mounted) return;
-                          await ref
-                              .read(daemonConnectionProvider.notifier)
-                              .refresh();
-                        },
-                  child: Text(
-                    lifecycle.starting ? 'Starting...' : 'Start service',
-                  ),
-                ),
-                if (registration.installed)
-                  MButton(
-                    variant: MButtonVariant.destructive,
-                    onPressed: registration.busy
-                        ? null
-                        : () async {
-                            await ref
-                                .read(serviceRegistrationProvider.notifier)
-                                .uninstall();
-                            if (!context.mounted) return;
-                            await ref
-                                .read(daemonConnectionProvider.notifier)
-                                .refresh();
-                          },
-                    child: Text(
-                      registration.uninstalling
-                          ? 'Removing...'
-                          : 'Remove login service',
-                    ),
-                  )
-                else
-                  MButton(
-                    variant: MButtonVariant.outline,
-                    onPressed:
-                        registration.busy ||
-                            registrationUnavailableReason != null
-                        ? null
-                        : () async {
-                            await ref
-                                .read(serviceRegistrationProvider.notifier)
-                                .install(settings);
-                            await Future<void>.delayed(
-                              const Duration(milliseconds: 250),
-                            );
-                            if (!context.mounted) return;
-                            await ref
-                                .read(daemonConnectionProvider.notifier)
-                                .refresh();
-                          },
-                    child: Text(
-                      registration.installing
-                          ? 'Installing...'
-                          : 'Install at login',
-                    ),
-                  ),
-              ],
-            ),
-          ],
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text('Service not running', style: theme.typography.headlineSmall),
+        const SizedBox(height: 12),
+        Text(
+          canStartService
+              ? 'ManyTier could not reach the service at '
+                    '${_hostPort(settings)}. Start it from this app or in a '
+                    'terminal, then retry:'
+              : 'ManyTier could not reach the service at '
+                    '${_hostPort(settings)}. Start it in a terminal, then '
+                    'retry:',
+          style: theme.typography.bodySmall.copyWith(
+            color: theme.colors.mutedForeground,
+          ),
         ),
-      ),
-    );
-  }
-}
-
-class _UnauthorizedCard extends HookConsumerWidget {
-  const _UnauthorizedCard();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = MTheme.of(context);
-    final token = useState('');
-    final probed = probedTokenPaths();
-    final tokenFocus = useFocusNode();
-
-    return MCard(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Text('Unauthorized', style: theme.typography.headlineSmall),
-            const SizedBox(height: 12),
-            Text(
-              'The service rejected the auth token. Paste the contents of '
-              'authtoken.secret from the service data directory.',
-              style: theme.typography.bodySmall.copyWith(
-                color: theme.colors.mutedForeground,
-              ),
-            ),
-            const SizedBox(height: 16),
-            MField(
-              label: 'Auth token',
-              focusNode: tokenFocus,
-              child: MTextField(
-                focusNode: tokenFocus,
-                placeholder: '48-character token',
-                semanticLabel: 'Auth token',
-                obscureText: true,
-                onChanged: (value) => token.value = value,
-              ),
-            ),
-            const SizedBox(height: 16),
-            MButton(
-              onPressed: token.value.trim().isEmpty
-                  ? null
-                  : () {
-                      final settings = ref.read(connectionSettingsProvider);
-                      ref
-                          .read(connectionsControllerProvider)
-                          .update(
-                            settings.copyWith(manualToken: token.value.trim()),
-                          );
-                    },
-              child: const Text('Use token'),
-            ),
-            if (probed.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 16),
-              Text(
-                'Probed for authtoken.secret at:',
-                style: theme.typography.caption.copyWith(
-                  color: theme.colors.mutedForeground,
-                ),
-              ),
-              const SizedBox(height: 4),
-              for (final String path in probed)
-                Text(
-                  path,
-                  style: theme.typography.caption.copyWith(
-                    color: theme.colors.mutedForeground,
-                  ),
-                ),
-            ],
-          ],
+        const SizedBox(height: 12),
+        Text(
+          lifecycleController.commandPreview(settings),
+          style: theme.typography.code,
         ),
-      ),
-    );
-  }
-}
-
-class _ErrorCard extends ConsumerWidget {
-  const _ErrorCard({required this.error});
-
-  final Object error;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = MTheme.of(context);
-    return MCard(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        if (canRegisterService) ...<Widget>[
+          const SizedBox(height: 16),
+          _LaunchAgentStatus(
+            registration: registration,
+            unavailableReason: registrationUnavailableReason,
+          ),
+        ],
+        if (canEmbedNode) ...<Widget>[
+          const SizedBox(height: 16),
+          const _EmbeddedRuntimePanel(),
+        ],
+        if (canStartService && unavailableReason != null) ...<Widget>[
+          const SizedBox(height: 12),
+          Text(
+            unavailableReason,
+            style: theme.typography.bodySmall.copyWith(
+              color: theme.colors.mutedForeground,
+            ),
+          ),
+        ],
+        if (lifecycle.error != null) ...<Widget>[
+          const SizedBox(height: 12),
+          MAlert(variant: MAlertVariant.destructive, message: lifecycle.error!),
+        ],
+        const SizedBox(height: 24),
+        MActionRow(
           children: <Widget>[
-            Text('Service error', style: theme.typography.headlineSmall),
-            const SizedBox(height: 12),
-            MAlert(variant: MAlertVariant.destructive, message: '$error'),
-            const SizedBox(height: 24),
             MButton(
               variant: MButtonVariant.outline,
               onPressed: () =>
                   ref.read(daemonConnectionProvider.notifier).refresh(),
               child: const Text('Retry'),
             ),
+            if (canStartService)
+              MButton(
+                onPressed:
+                    lifecycle.starting ||
+                        unavailableReason != null ||
+                        lifecycle.startedService != null
+                    ? null
+                    : () async {
+                        await ref
+                            .read(serviceLifecycleProvider.notifier)
+                            .start(settings);
+                        await Future<void>.delayed(
+                          const Duration(milliseconds: 250),
+                        );
+                        if (!context.mounted) return;
+                        await ref
+                            .read(daemonConnectionProvider.notifier)
+                            .refresh();
+                      },
+                child: Text(
+                  lifecycle.starting ? 'Starting...' : 'Start service',
+                ),
+              ),
+            if (canRegisterService && registration.installed)
+              MButton(
+                variant: MButtonVariant.destructive,
+                onPressed: registration.busy
+                    ? null
+                    : () async {
+                        await ref
+                            .read(serviceRegistrationProvider.notifier)
+                            .uninstall();
+                        if (!context.mounted) return;
+                        await ref
+                            .read(daemonConnectionProvider.notifier)
+                            .refresh();
+                      },
+                child: Text(
+                  registration.uninstalling
+                      ? 'Removing...'
+                      : 'Remove login service',
+                ),
+              )
+            else if (canRegisterService)
+              MButton(
+                variant: MButtonVariant.outline,
+                onPressed:
+                    registration.busy || registrationUnavailableReason != null
+                    ? null
+                    : () async {
+                        await ref
+                            .read(serviceRegistrationProvider.notifier)
+                            .install(settings);
+                        await Future<void>.delayed(
+                          const Duration(milliseconds: 250),
+                        );
+                        if (!context.mounted) return;
+                        await ref
+                            .read(daemonConnectionProvider.notifier)
+                            .refresh();
+                      },
+                child: Text(
+                  registration.installing
+                      ? 'Installing...'
+                      : 'Install at login',
+                ),
+              ),
           ],
         ),
-      ),
+      ],
+    );
+  }
+}
+
+class _UnauthorizedView extends HookConsumerWidget {
+  const _UnauthorizedView();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = MTheme.of(context);
+    final token = useState('');
+    final settings = ref.watch(connectionSettingsProvider);
+    final probed = probedTokenPaths();
+    final tokenFocus = useFocusNode();
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text('Unauthorized', style: theme.typography.headlineSmall),
+        const SizedBox(height: 12),
+        Text(
+          'The service at ${_hostPort(settings)} rejected the auth token. '
+          'Paste the contents of authtoken.secret from its data directory.',
+          style: theme.typography.bodySmall.copyWith(
+            color: theme.colors.mutedForeground,
+          ),
+        ),
+        const SizedBox(height: 16),
+        MField(
+          label: 'Auth token',
+          focusNode: tokenFocus,
+          child: MTextField(
+            focusNode: tokenFocus,
+            placeholder: '48-character token',
+            semanticLabel: 'Auth token',
+            obscureText: true,
+            onChanged: (value) => token.value = value,
+          ),
+        ),
+        const SizedBox(height: 16),
+        MButton(
+          onPressed: token.value.trim().isEmpty
+              ? null
+              : () {
+                  ref
+                      .read(connectionsControllerProvider)
+                      .update(
+                        settings.copyWith(manualToken: token.value.trim()),
+                      );
+                },
+          child: const Text('Use token'),
+        ),
+        if (probed.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 16),
+          Text(
+            'Looked for authtoken.secret at:',
+            style: theme.typography.caption.copyWith(
+              color: theme.colors.mutedForeground,
+            ),
+          ),
+          const SizedBox(height: 4),
+          for (final String path in probed)
+            Text(
+              path,
+              style: theme.typography.caption.copyWith(
+                color: theme.colors.mutedForeground,
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ErrorView extends ConsumerWidget {
+  const _ErrorView({required this.error});
+
+  final Object error;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = MTheme.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text('Service error', style: theme.typography.headlineSmall),
+        const SizedBox(height: 12),
+        MAlert(variant: MAlertVariant.destructive, message: _errorText(error)),
+        const SizedBox(height: 24),
+        MButton(
+          variant: MButtonVariant.outline,
+          onPressed: () =>
+              ref.read(daemonConnectionProvider.notifier).refresh(),
+          child: const Text('Retry'),
+        ),
+      ],
     );
   }
 }
@@ -872,9 +858,9 @@ class _NetworksSection extends StatelessWidget {
         const MSectionHeader(title: 'Networks'),
         const SizedBox(height: 12),
         if (networks.isEmpty)
+          // The join form sits right below, so no hint points at it.
           const MEmptyState(
             title: 'No networks joined yet',
-            description: 'Join a virtual network to see routes and members.',
             alignment: MEmptyStateAlignment.start,
           )
         else
@@ -919,7 +905,7 @@ class _NetworkRow extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(daemonConnectionProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = e.message;
+        if (context.mounted) error.value = _errorText(e);
       } finally {
         if (context.mounted) leaving.value = false;
       }
@@ -985,6 +971,27 @@ class _NetworkRow extends HookConsumerWidget {
   }
 }
 
+/// What to show for a failed request: the service's own words, without the
+/// exception type in front or the JSON around them.
+String _errorText(Object error) {
+  if (error is! ManyTierException) return '$error';
+  if (error is ApiError) {
+    try {
+      final Object? body = jsonDecode(error.message);
+      if (body is Map && body['message'] is String) {
+        return body['message'] as String;
+      }
+    } on FormatException {
+      // Not JSON: the body is the message.
+    }
+  }
+  return error.message;
+}
+
+/// Whether listing controller networks failed because the node has no
+/// controller.
+bool _controllerIsOff(Object error) => error is ApiError && error.status == 404;
+
 /// The service reports network statuses and peer roles as constants such
 /// as `ACCESS_DENIED` or `LEAF`; this is the same words in sentence case.
 String _sentenceCase(String constant) {
@@ -1020,7 +1027,7 @@ class _JoinForm extends HookConsumerWidget {
         controller.value = '';
         networkId.value = '';
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = e.message;
+        if (context.mounted) error.value = _errorText(e);
       } finally {
         if (context.mounted) joining.value = false;
       }
@@ -1079,7 +1086,6 @@ class _PeersSection extends StatelessWidget {
         if (peers.isEmpty)
           const MEmptyState(
             title: 'No peers yet',
-            description: 'Peers appear here after the service observes them.',
             alignment: MEmptyStateAlignment.start,
           )
         else
@@ -1177,17 +1183,31 @@ class _ControllerSection extends HookConsumerWidget {
                       ],
                     ],
                   ),
+          // A node that does not run a controller answers 404. That is an
+          // ordinary node, not a failure, and it cannot create networks.
+          AsyncError<List<ControllerNetworkDetail>>(:final error)
+              when _controllerIsOff(error) =>
+            Text(
+              'Controller mode is off on this node. Start its service with '
+              '--controller-mode to host networks.',
+              style: theme.typography.bodySmall.copyWith(
+                color: theme.colors.mutedForeground,
+              ),
+            ),
           AsyncError<List<ControllerNetworkDetail>>(:final error) => MAlert(
             variant: MAlertVariant.destructive,
-            message: '$error',
+            message: _errorText(error),
           ),
           _ => const MLoadingState(
             message: 'Loading controller networks',
             alignment: MLoadingStateAlignment.start,
           ),
         },
-        const SizedBox(height: 24),
-        const _CreateControllerNetworkForm(),
+        if (!(controllerNetworks.hasError &&
+            _controllerIsOff(controllerNetworks.error!))) ...<Widget>[
+          const SizedBox(height: 24),
+          const _CreateControllerNetworkForm(),
+        ],
       ],
     );
   }
@@ -1226,7 +1246,7 @@ class _ControllerNetworkCard extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = e.message;
+        if (context.mounted) error.value = _errorText(e);
       } finally {
         if (context.mounted) editing.value = false;
       }
@@ -1254,7 +1274,7 @@ class _ControllerNetworkCard extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = e.message;
+        if (context.mounted) error.value = _errorText(e);
       } finally {
         if (context.mounted) deleting.value = false;
       }
@@ -1574,7 +1594,7 @@ class _ControllerMemberRow extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = e.message;
+        if (context.mounted) error.value = _errorText(e);
       } finally {
         if (context.mounted) saving.value = false;
       }
@@ -1602,7 +1622,7 @@ class _ControllerMemberRow extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = e.message;
+        if (context.mounted) error.value = _errorText(e);
       } finally {
         if (context.mounted) saving.value = false;
       }
@@ -1630,7 +1650,7 @@ class _ControllerMemberRow extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = e.message;
+        if (context.mounted) error.value = _errorText(e);
       } finally {
         if (context.mounted) saving.value = false;
       }
@@ -1799,7 +1819,7 @@ class _CreateControllerNetworkForm extends HookConsumerWidget {
         address.value = '';
         name.value = '';
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = e.message;
+        if (context.mounted) error.value = _errorText(e);
       } finally {
         if (context.mounted) creating.value = false;
       }
@@ -1914,7 +1934,7 @@ class _MoonsSection extends HookConsumerWidget {
                   ),
           AsyncError<List<Moon>>(:final error) => MAlert(
             variant: MAlertVariant.destructive,
-            message: '$error',
+            message: _errorText(error),
           ),
           _ => const MLoadingState(
             message: 'Loading moons',
@@ -1962,7 +1982,7 @@ class _MoonRow extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(moonsProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = e.message;
+        if (context.mounted) error.value = _errorText(e);
       } finally {
         if (context.mounted) deorbiting.value = false;
       }
@@ -2041,7 +2061,7 @@ class _OrbitMoonForm extends HookConsumerWidget {
         controller.value = '';
         moonId.value = '';
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = e.message;
+        if (context.mounted) error.value = _errorText(e);
       } finally {
         if (context.mounted) orbiting.value = false;
       }

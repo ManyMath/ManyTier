@@ -111,7 +111,7 @@ class ServiceRegistrationController
   String? unavailableReason(SavedConnection connection) {
     if (!_registrar.isSupported) return _registrar.unsupportedReason;
     if (!_isLocalHost(connection.host)) {
-      return 'Only a local daemon can be registered to start at login.';
+      return 'Only a service on this computer can be set to start at login.';
     }
     return null;
   }
