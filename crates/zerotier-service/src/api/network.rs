@@ -26,25 +26,26 @@ fn membership_to_response(
     // Collect assigned addresses from members matching our address.
     // Dynamic controller-delivered assignments are tracked directly on the
     // membership, so include those as the source of truth for live joins.
+    // An address the member directory already lists with its network prefix
+    // is not repeated as a host address.
     let mut assigned = Vec::new();
-    if let Some(member) = net.members.iter().find(|m| m.zt_address == *our_addr) {
-        if let Some((ip, prefix)) = &member.ipv4 {
-            assigned.push(format!("{}/{}", ip, prefix));
-        }
-        if let Some((ip, prefix)) = &member.ipv6 {
-            assigned.push(format!("{}/{}", ip, prefix));
-        }
+    let member = net.members.iter().find(|m| m.zt_address == *our_addr);
+    let member_ipv4 = member.and_then(|m| m.ipv4);
+    let member_ipv6 = member.and_then(|m| m.ipv6);
+    if let Some((ip, prefix)) = member_ipv4 {
+        assigned.push(format!("{}/{}", ip, prefix));
+    }
+    if let Some((ip, prefix)) = member_ipv6 {
+        assigned.push(format!("{}/{}", ip, prefix));
     }
     if let Some(ip) = net.assigned_ipv4 {
-        let ip = format!("{}/32", ip);
-        if !assigned.contains(&ip) {
-            assigned.push(ip);
+        if member_ipv4.map(|(member_ip, _)| member_ip) != Some(ip) {
+            assigned.push(format!("{}/32", ip));
         }
     }
     if let Some(ip) = net.assigned_ipv6 {
-        let ip = format!("{}/128", ip);
-        if !assigned.contains(&ip) {
-            assigned.push(ip);
+        if member_ipv6.map(|(member_ip, _)| member_ip) != Some(ip) {
+            assigned.push(format!("{}/128", ip));
         }
     }
 
@@ -53,7 +54,7 @@ fn membership_to_response(
 
     NetworkResponse {
         id: format!("{:016x}", net.network_id),
-        name: String::new(), // Network name not stored in membership yet
+        name: net.name.clone(),
         status: status.to_string(),
         assigned_addresses: assigned,
         mac: format_mac(&mac),
@@ -250,6 +251,66 @@ mod tests {
             data_dir: data_dir.to_string_lossy().to_string(),
             tun_names: Arc::new(std::sync::Mutex::new(HashMap::new())),
         })
+    }
+
+    #[tokio::test]
+    async fn an_assigned_address_is_listed_once() {
+        const NETWORK_ID: u64 = 0xa0b1c2d3e4000002;
+        let state = app_state();
+        let _joined = join_network(
+            State(Arc::clone(&state)),
+            Path(format!("{NETWORK_ID:016x}")),
+        )
+        .await
+        .expect("join");
+        let our_addr = [0xa0, 0xb1, 0xc2, 0xd3, 0x11];
+        let mut node = state.node.lock().await;
+        let net = node.find_network_mut(NETWORK_ID).expect("joined network");
+        let ip = std::net::Ipv4Addr::new(10, 70, 1, 10);
+        net.assigned_ipv4 = Some(ip);
+
+        let host_only = membership_to_response(net, &our_addr, String::new());
+        assert_eq!(host_only.assigned_addresses, ["10.70.1.10/32"]);
+
+        net.members.push(NetworkMember {
+            zt_address: our_addr,
+            mac: [0; 6],
+            ipv4: Some((ip, 24)),
+            ipv6: None,
+            authorized: true,
+        });
+        let with_prefix = membership_to_response(net, &our_addr, String::new());
+        assert_eq!(with_prefix.assigned_addresses, ["10.70.1.10/24"]);
+
+        net.assigned_ipv4 = Some(std::net::Ipv4Addr::new(10, 70, 1, 11));
+        let two_addresses = membership_to_response(net, &our_addr, String::new());
+        assert_eq!(
+            two_addresses.assigned_addresses,
+            ["10.70.1.10/24", "10.70.1.11/32"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_joined_network_is_listed_with_its_name() {
+        const NETWORK_ID: u64 = 0xa0b1c2d3e4000003;
+        let state = app_state();
+        let _joined = join_network(
+            State(Arc::clone(&state)),
+            Path(format!("{NETWORK_ID:016x}")),
+        )
+        .await
+        .expect("join");
+        state
+            .node
+            .lock()
+            .await
+            .find_network_mut(NETWORK_ID)
+            .expect("joined network")
+            .name = "home".to_string();
+
+        let listed = list_networks(State(Arc::clone(&state))).await.0;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "home");
     }
 
     #[tokio::test]

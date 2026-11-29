@@ -533,6 +533,8 @@ impl Node {
                     "decoded network config dictionary"
                 );
 
+                net.name = dict.get_text("n").unwrap_or_default().into();
+
                 if let Some(com_data) = dict.get_binary("C") {
                     if let Ok((com, _)) = CertificateOfMembership::deserialize(com_data) {
                         net.our_com = Some(com);
@@ -4539,6 +4541,7 @@ mod tests {
         .serialize(&mut assigned_ip);
 
         let mut dict = Dictionary::new();
+        dict.add_text("n", "home");
         dict.add_int("mtu", 1400);
         dict.add_binary("I", assigned_ip[..assigned_len].to_vec());
 
@@ -4584,6 +4587,7 @@ mod tests {
         )));
 
         let network = node.find_network(network_id).unwrap();
+        assert_eq!(network.name, "home");
         assert_eq!(network.mtu, 1400);
         assert_eq!(
             network.assigned_ipv4,

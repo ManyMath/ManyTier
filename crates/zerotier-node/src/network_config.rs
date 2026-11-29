@@ -209,6 +209,7 @@ impl NetworkMembership {
 
         Ok(NetworkMembership {
             network_id,
+            name: String::new(),
             members,
             our_com,
             peer_coms,

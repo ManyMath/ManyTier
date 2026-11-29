@@ -6,6 +6,7 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -105,6 +106,9 @@ pub enum ConfigFailure {
 #[derive(Debug, Clone)]
 pub struct NetworkMembership {
     pub network_id: u64,
+    /// The network's name from the controller's config (`n`); empty until a
+    /// config arrives or when the controller gives none.
+    pub name: String,
     pub members: Vec<NetworkMember>,
     pub our_com: Option<CertificateOfMembership>,
     pub peer_coms: Vec<([u8; 5], CertificateOfMembership)>,
@@ -140,6 +144,7 @@ impl NetworkMembership {
     pub fn new(network_id: u64, mtu: u16) -> Self {
         NetworkMembership {
             network_id,
+            name: String::new(),
             members: Vec::new(),
             our_com: None,
             peer_coms: Vec::new(),
