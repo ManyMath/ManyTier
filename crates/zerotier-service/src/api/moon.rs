@@ -63,12 +63,27 @@ pub async fn list_moons(State(state): State<Arc<AppState>>) -> Json<Vec<MoonResp
     Json(node.topology.moons.iter().map(world_to_response).collect())
 }
 
+/// A refused orbit: the status, and a message that says what to do, in the
+/// `{"message": ...}` body the controller API uses.
+type OrbitError = (StatusCode, Json<serde_json::Value>);
+
+fn orbit_error(status: StatusCode, message: &str) -> OrbitError {
+    (status, Json(serde_json::json!({ "message": message })))
+}
+
 /// Orbit a moon: load `{data-dir}/moons.d/{id:016x}.moon` into the topology.
 pub async fn orbit_moon(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-) -> Result<Json<MoonResponse>, StatusCode> {
-    let moon_id = u64::from_str_radix(&id, 16).map_err(|_| StatusCode::BAD_REQUEST)?;
+) -> Result<Json<MoonResponse>, OrbitError> {
+    let not_a_moon = || {
+        orbit_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The moon file for this ID is not a valid moon.",
+        )
+    };
+    let moon_id = u64::from_str_radix(&id, 16)
+        .map_err(|_| orbit_error(StatusCode::BAD_REQUEST, "Enter a 16-digit moon ID."))?;
     let orbiting = |node: &Node| {
         node.topology
             .moons
@@ -86,12 +101,16 @@ pub async fn orbit_moon(
     let path = std::path::PathBuf::from(&state.data_dir)
         .join("moons.d")
         .join(format!("{:016x}.moon", moon_id));
-    let bytes = tokio::fs::read(&path)
-        .await
-        .map_err(|_| StatusCode::NOT_FOUND)?;
-    let world = World::deserialize(&bytes).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let bytes = tokio::fs::read(&path).await.map_err(|_| {
+        orbit_error(
+            StatusCode::NOT_FOUND,
+            "No moon file with this ID. Copy the .moon file into the moons.d folder \
+             of the service's data directory, then orbit it.",
+        )
+    })?;
+    let world = World::deserialize(&bytes).map_err(|_| not_a_moon())?;
     if world.world_type != WorldType::Moon || world.id != moon_id {
-        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        return Err(not_a_moon());
     }
 
     let mut node = state.node.lock().await;
@@ -100,9 +119,7 @@ pub async fn orbit_moon(
         return Ok(Json(existing));
     }
     let response = world_to_response(&world);
-    node.topology
-        .load_moon(world)
-        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    node.topology.load_moon(world).map_err(|_| not_a_moon())?;
     tracing::info!(
         moon = %format!("{:016x}", moon_id),
         roots = response.roots.len(),
@@ -307,14 +324,17 @@ mod tests {
         let missing = orbit_moon(State(state.clone()), Path(format!("{:016x}", MOON_ID)))
             .await
             .expect_err("missing moon file should return 404");
-        assert_eq!(missing, StatusCode::NOT_FOUND);
+        assert_eq!(missing.0, StatusCode::NOT_FOUND);
+        assert!(missing.1["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("moons.d")));
 
         std::fs::write(data_dir.moon_path(MOON_ID), moon_bytes(MOON_ID + 1))
             .expect("mismatched moon file should be written");
         let mismatched = orbit_moon(State(state), Path(format!("{:016x}", MOON_ID)))
             .await
             .expect_err("mismatched moon file should return 422");
-        assert_eq!(mismatched, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(mismatched.0, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]
@@ -325,7 +345,7 @@ mod tests {
         let invalid = orbit_moon(State(state.clone()), Path("not-hex".to_string()))
             .await
             .expect_err("invalid moon id should return 400");
-        assert_eq!(invalid, StatusCode::BAD_REQUEST);
+        assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
 
         let unknown = deorbit_moon(State(state), Path(format!("{:016x}", MOON_ID)))
             .await
