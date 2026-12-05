@@ -1115,10 +1115,7 @@ fn has_peer_com(node: &Node, network_id: u64, peer_address: &[u8; 5]) -> bool {
         None => return false,
     };
     let controller_address = crate::node::controller_address_from_network_id(network_id);
-    let controller_verifying_key = node
-        .topology
-        .get_peer(&controller_address)
-        .and_then(|p| ed25519_dalek::VerifyingKey::from_bytes(&p.identity.public_key.signing).ok());
+    let controller_verifying_key = node.controller_verifying_key(network_id);
     network.verify_peer_com(
         peer_address,
         peer_com,

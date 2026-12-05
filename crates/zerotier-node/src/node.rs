@@ -1854,6 +1854,21 @@ impl Node {
         }
     }
 
+    /// The signing key of `network_id`'s controller: ours when we are the
+    /// controller, else the one in the controller's identity, if we have it.
+    pub(crate) fn controller_verifying_key(
+        &self,
+        network_id: u64,
+    ) -> Option<ed25519_dalek::VerifyingKey> {
+        let controller = controller_address_from_network_id(network_id);
+        let public_key = if &controller == self.identity.address.as_bytes() {
+            &self.identity.public_key
+        } else {
+            &self.topology.get_peer(&controller)?.identity.public_key
+        };
+        ed25519_dalek::VerifyingKey::from_bytes(&public_key.signing).ok()
+    }
+
     /// File the tags and capabilities from a NETWORK_CREDENTIALS under the
     /// member each was issued to, as ZeroTierOne's Network::addCredential
     /// does, verified against the network controller's key. Networks whose
@@ -1864,13 +1879,8 @@ impl Node {
         else {
             return;
         };
-        let controller_key = |node: &Self, network_id: u64| {
-            node.topology
-                .get_peer(&controller_address_from_network_id(network_id))
-                .and_then(|peer| {
-                    ed25519_dalek::VerifyingKey::from_bytes(&peer.identity.public_key.signing).ok()
-                })
-        };
+        let controller_key =
+            |node: &Self, network_id: u64| node.controller_verifying_key(network_id);
         for tag in tags {
             let Some(key) = controller_key(self, tag.network_id) else {
                 continue;
@@ -2293,6 +2303,30 @@ impl Node {
                 return;
             }
             self.apply_received_network_config(nc);
+        }
+    }
+
+    /// Apply a config our own controller issued us for a network it hosts,
+    /// in answer to a [`NodeAction::NetworkConfigRequested`] whose requester
+    /// is this node.
+    pub fn apply_local_network_config(&mut self, network_id: u64, dict_data: Vec<u8>) {
+        self.apply_received_network_config(NetworkConfigPayload {
+            network_id,
+            dict_data,
+            flags: None,
+            config_update_id: None,
+            total_length: None,
+            chunk_index: None,
+            signature_type: None,
+            signature: None,
+        });
+    }
+
+    /// Record that our own controller refused us a config for `network_id`,
+    /// as an ERROR from a remote controller would.
+    pub fn local_network_config_failed(&mut self, network_id: u64, failure: ConfigFailure) {
+        if let Some(net) = self.find_network_mut(network_id) {
+            net.config_failure = failure;
         }
     }
 
@@ -2864,13 +2898,19 @@ impl Node {
     /// Queue due NETWORK_CONFIG_REQUESTs, rate limited per network.
     fn queue_config_requests(&mut self, now_ms: u64) {
         const CONFIG_REQUEST_INTERVAL_MS: u64 = 30_000;
+        // ZT_NETWORK_AUTOCONF_DELAY: a configured network asks again this
+        // often, so pool, route and member changes reach it within a minute.
+        const NETWORK_AUTOCONF_DELAY_MS: u64 = 60_000;
         let our_address_bytes = *self.identity.address.as_bytes();
         let config_requests: Vec<(u64, [u8; 5], bool)> = self
             .networks
             .iter_mut()
             .filter_map(|net| {
                 let is_refresh = net.our_com.is_some();
-                if !net.our_com_refresh_due(now_ms) && !net.pending_config_request {
+                let autoconf_due = is_refresh
+                    && now_ms.saturating_sub(net.last_config_request) >= NETWORK_AUTOCONF_DELAY_MS;
+                if !net.our_com_refresh_due(now_ms) && !net.pending_config_request && !autoconf_due
+                {
                     return None;
                 }
                 net.pending_config_request = true;
@@ -2886,6 +2926,22 @@ impl Node {
             .collect();
 
         for (network_id, ctrl_addr, is_refresh) in &config_requests {
+            if *ctrl_addr == our_address_bytes {
+                // We are this network's controller. ZeroTier One asks its
+                // local controller directly (Network::requestConfiguration);
+                // the host answers through apply_local_network_config.
+                self.actions.push(NodeAction::NetworkConfigRequested {
+                    requester_address: our_address_bytes,
+                    network_id: *network_id,
+                    dict_data: build_network_config_request_metadata(),
+                    from: SocketAddr::from(([0, 0, 0, 0], 0)),
+                    packet_id: 0,
+                });
+                if let Some(net) = self.find_network_mut(*network_id) {
+                    net.last_config_request = now_ms;
+                }
+                continue;
+            }
             let dest_addr = self
                 .topology
                 .get_peer(ctrl_addr)
@@ -4169,6 +4225,57 @@ mod tests {
     }
 
     #[test]
+    fn a_controller_verifies_credentials_with_its_own_key() {
+        let signing_key = ed25519_dalek::SigningKey::from_bytes(&[0x55; 32]);
+        let mut public_key = [0u8; 64];
+        public_key[32..].copy_from_slice(signing_key.verifying_key().as_bytes());
+        let identity = Identity {
+            address: Address::new([0xa0, 0xb1, 0xc2, 0xd3, 0x01]).unwrap(),
+            public_key: PublicKey::from_bytes(&public_key).unwrap(),
+            secret: None,
+        };
+        let our_address = *identity.address.as_bytes();
+        let node = Node::new(identity, &make_synthetic_planet(), 1).unwrap();
+        let network_id = network_id_for_controller(our_address);
+
+        assert!(node.topology.get_peer(&our_address).is_none());
+        assert_eq!(
+            node.controller_verifying_key(network_id),
+            Some(signing_key.verifying_key())
+        );
+    }
+
+    #[test]
+    fn a_controller_asks_itself_for_its_own_networks_config() {
+        let mut node = Node::new(test_identity(0x01), &make_synthetic_planet(), 1).unwrap();
+        let our_address = *node.identity.address.as_bytes();
+        let network_id = network_id_for_controller(our_address);
+        node.join_network(NetworkMembership::new(network_id, 2800));
+
+        let actions = node.tick(1000);
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            NodeAction::NetworkConfigRequested { requester_address, network_id: id, .. }
+                if *requester_address == our_address && *id == network_id
+        )));
+        assert!(!actions.iter().any(|action| matches!(
+            action,
+            NodeAction::WhoisNeeded { addresses } if addresses.contains(&our_address)
+        )));
+
+        let mut dict = Dictionary::new();
+        dict.add_text("n", "home");
+        node.apply_local_network_config(network_id, dict.serialize());
+        assert_eq!(node.find_network(network_id).unwrap().name, "home");
+
+        node.local_network_config_failed(network_id, ConfigFailure::AccessDenied);
+        assert_eq!(
+            node.find_network(network_id).unwrap().status_name(),
+            "ACCESS_DENIED"
+        );
+    }
+
+    #[test]
     fn a_root_is_online_by_itself() {
         let planet = make_synthetic_planet();
         let node = Node::new(test_identity(0xe0), &planet, 1).unwrap();
@@ -5362,6 +5469,44 @@ mod tests {
             has_config_request,
             "expected config refresh request to controller"
         );
+    }
+
+    #[test]
+    fn a_configured_network_asks_for_its_config_again_after_a_minute() {
+        let id = test_identity(0x01);
+        let planet = make_synthetic_planet();
+        let mut node = Node::new(id, &planet, 1).unwrap();
+
+        let controller = test_identity(0x55);
+        let controller_socket: SocketAddr = "10.0.0.55:9993".parse().unwrap();
+        let controller_address =
+            add_active_peer(&mut node, controller, controller_socket, [0x11; 48]);
+        let network_id = network_id_for_controller(controller_address);
+        let mut membership = NetworkMembership::new(network_id, 2800);
+        membership.our_com = Some(make_com(
+            network_id,
+            100_000,
+            *node.identity.address.as_bytes(),
+        ));
+        membership.pending_config_request = false;
+        membership.last_config_request = 100_000;
+        node.join_network(membership);
+
+        let asks = |actions: &[NodeAction]| {
+            actions.iter().any(|action| {
+                let NodeAction::SendTo { data, address } = action else {
+                    return false;
+                };
+                *address == controller_socket
+                    && (dearmor_for_test(data, &[0x11; 48])[27] & 0x7f)
+                        == Verb::NetworkConfigRequest.to_byte()
+            })
+        };
+
+        // The certificate is good for minutes yet, but the controller may
+        // have changed the network since: ask again once a minute.
+        assert!(!asks(&node.flush_config_requests(140_000)));
+        assert!(asks(&node.flush_config_requests(161_000)));
     }
 
     #[test]

@@ -337,14 +337,18 @@ pub async fn run_service(config: ServiceConfig) -> anyhow::Result<()> {
                     transport.supports_ipv6(),
                 ));
                 let actions = node_guard.tick(now);
+                answer_own_config_requests(&actions, controller.as_ref(), &mut node_guard, now).await;
+                let pending = node_guard.drain_actions();
                 let whois_actions = drain_whois_actions(&mut node_guard, &actions, now);
                 let joined: BTreeSet<u64> =
                     node_guard.networks.iter().map(|net| net.network_id).collect();
                 drop(node_guard);
                 retire_left_networks(&mut tun_devices, &joined, &tun_names);
                 execute_actions(&transport, &actions, udp_dump_dir.as_deref(), now).await;
+                execute_actions(&transport, &pending, udp_dump_dir.as_deref(), now).await;
                 execute_actions(&transport, &whois_actions, udp_dump_dir.as_deref(), now).await;
                 handle_tun_actions(&actions, &mut tun_devices, &tun_tx, local_zt_address, &tun_names).await;
+                handle_tun_actions(&pending, &mut tun_devices, &tun_tx, local_zt_address, &tun_names).await;
             }
 
             // TUN device read (outbound VL2 traffic)
@@ -424,14 +428,20 @@ pub async fn run_service(config: ServiceConfig) -> anyhow::Result<()> {
             // Send NETWORK_CONFIG_REQUESTs that became due between ticks
             _ = config_request_interval.tick() => {
                 let now = clock.now_wall_ms();
-                let (actions, whois_actions) = {
+                let (actions, pending, whois_actions) = {
                     let mut node_guard = node.lock().await;
                     let actions = node_guard.flush_config_requests(now);
+                    answer_own_config_requests(&actions, controller.as_ref(), &mut node_guard, now)
+                        .await;
+                    let pending = node_guard.drain_actions();
                     let whois_actions = drain_whois_actions(&mut node_guard, &actions, now);
-                    (actions, whois_actions)
+                    (actions, pending, whois_actions)
                 };
                 execute_actions(&transport, &actions, udp_dump_dir.as_deref(), now).await;
+                execute_actions(&transport, &pending, udp_dump_dir.as_deref(), now).await;
                 execute_actions(&transport, &whois_actions, udp_dump_dir.as_deref(), now).await;
+                handle_tun_actions(&pending, &mut tun_devices, &tun_tx, local_zt_address, &tun_names)
+                    .await;
             }
 
             // Retry outbound packets that were waiting for a peer path
@@ -701,12 +711,67 @@ fn build_network_config_response_packets(
 
 /// Handle controller-related actions (NetworkConfigRequested).
 /// Follows shadow-node pattern: inline in main loop, build response packets.
+/// Answer the config requests this node makes for networks it controls
+/// itself, from the local controller, as ZeroTier One does. Without a
+/// controller there is no such network.
+async fn answer_own_config_requests(
+    actions: &[NodeAction],
+    controller: Option<&Arc<Mutex<zerotier_node::controller::engine::Controller<SqliteStorage>>>>,
+    node: &mut Node,
+    now_ms: u64,
+) {
+    use zerotier_node::controller::engine::ControllerError;
+    use zerotier_node::network::ConfigFailure;
+
+    let our_address = *node.identity.address.as_bytes();
+    for action in actions {
+        let NodeAction::NetworkConfigRequested {
+            requester_address,
+            network_id,
+            ..
+        } = action
+        else {
+            continue;
+        };
+        if *requester_address != our_address {
+            continue;
+        }
+        let response = match controller {
+            Some(controller) => {
+                controller
+                    .lock()
+                    .await
+                    .handle_config_request(*network_id, &our_address, now_ms)
+                    .await
+            }
+            None => Err(ControllerError::NetworkNotFound),
+        };
+        match response {
+            Ok(response) => {
+                node.apply_local_network_config(*network_id, response.config.dict_data);
+            }
+            Err(ControllerError::MemberNotAuthorized) => {
+                node.local_network_config_failed(*network_id, ConfigFailure::AccessDenied);
+            }
+            Err(ControllerError::NetworkNotFound) => {
+                node.local_network_config_failed(*network_id, ConfigFailure::NotFound);
+            }
+            Err(error) => tracing::error!(
+                network_id = %format_args!("{:016x}", network_id),
+                error = %error,
+                "controller could not configure its own membership"
+            ),
+        }
+    }
+}
+
 async fn handle_controller_actions(
     actions: &[NodeAction],
     controller: &Arc<Mutex<zerotier_node::controller::engine::Controller<SqliteStorage>>>,
     node: &mut zerotier_node::node::Node,
     now_ms: u64,
 ) {
+    let our_address = *node.identity.address.as_bytes();
     for action in actions {
         if let NodeAction::NetworkConfigRequested {
             requester_address,
@@ -716,6 +781,9 @@ async fn handle_controller_actions(
             ..
         } = action
         {
+            if *requester_address == our_address {
+                continue; // answer_own_config_requests
+            }
             let shared_secret_ready = node.shared_secret_for_peer(requester_address).is_some();
             tracing::info!(
                 event = "controller_network_config_request_received",
@@ -741,7 +809,14 @@ async fn handle_controller_actions(
             let response = match response {
                 Ok(r) => r,
                 Err(e) => {
-                    tracing::error!(error = %e, "controller error");
+                    refuse_config_request(
+                        node,
+                        requester_address,
+                        *network_id,
+                        *packet_id,
+                        *from,
+                        &e,
+                    );
                     continue;
                 }
             };
@@ -858,6 +933,62 @@ async fn handle_controller_actions(
                 );
             }
         }
+    }
+}
+
+/// Tell a member why it gets no config, as ZeroTier One's controller does:
+/// ERROR(NETWORK_ACCESS_DENIED) while it is not authorized, and
+/// ERROR(OBJECT_NOT_FOUND) for a network this controller does not host. The
+/// member then shows Access denied or Not found in place of waiting.
+fn refuse_config_request(
+    node: &mut Node,
+    requester_address: &[u8; 5],
+    network_id: u64,
+    request_packet_id: u64,
+    from: std::net::SocketAddr,
+    error: &zerotier_node::controller::engine::ControllerError,
+) {
+    use zerotier_node::controller::engine::ControllerError;
+    use zerotier_protocol::verbs::error::{ErrorCode, ErrorPayload};
+
+    let error_code = match error {
+        ControllerError::MemberNotAuthorized => ErrorCode::NetworkAccessDenied,
+        ControllerError::NetworkNotFound => ErrorCode::ObjectNotFound,
+        _ => {
+            tracing::error!(error = %error, "controller error");
+            return;
+        }
+    };
+    let Some(shared_secret) = node.shared_secret_for_peer(requester_address) else {
+        return;
+    };
+    let reply = ErrorPayload {
+        in_re_verb: Verb::NetworkConfigRequest,
+        in_re_packet_id: request_packet_id,
+        error_code,
+        payload: network_id.to_be_bytes().to_vec(),
+    };
+    let mut buf = [0u8; 32];
+    let len = reply.serialize(&mut buf);
+    let our_address = *node.identity.address.as_bytes();
+    if let Some(packet) = build_encrypted_verb_packet(
+        node.allocate_packet_id(),
+        &our_address,
+        requester_address,
+        Verb::Error,
+        &buf[..len],
+        &shared_secret,
+        false,
+    ) {
+        tracing::info!(
+            network_id = %format_args!("{:016x}", network_id),
+            error = %error,
+            "refused NETWORK_CONFIG_REQUEST"
+        );
+        node.push_action(NodeAction::SendTo {
+            data: packet,
+            address: from,
+        });
     }
 }
 
@@ -1415,6 +1546,183 @@ mod tests {
         let mut buf = [0u8; 32];
         let written = address.serialize(&mut buf);
         buf[..written].to_vec()
+    }
+
+    /// A node with a secret identity, and a controller that shares it, as
+    /// `--controller-mode` sets them up.
+    fn controller_node() -> (
+        zerotier_node::node::Node,
+        std::sync::Arc<
+            tokio::sync::Mutex<
+                zerotier_node::controller::engine::Controller<crate::storage::SqliteStorage>,
+            >,
+        >,
+    ) {
+        use zerotier_crypto::identity::{Address, Identity, PublicKey, SecretKey};
+        let mut secret_bytes = [0u8; 64];
+        for (i, byte) in secret_bytes.iter_mut().enumerate() {
+            *byte = (i as u8).wrapping_mul(7).wrapping_add(3);
+        }
+        let secret = SecretKey::from_bytes(&secret_bytes).unwrap();
+        let mut public_bytes = [0u8; 64];
+        public_bytes[..32].copy_from_slice(x25519_dalek::PublicKey::from(&secret.dh).as_bytes());
+        public_bytes[32..].copy_from_slice(secret.signing.verifying_key().as_bytes());
+        let identity = Identity {
+            address: Address::new([0x3c, 0xef, 0xa1, 0x54, 0x7e]).unwrap(),
+            public_key: PublicKey::from_bytes(&public_bytes).unwrap(),
+            secret: Some(secret.clone()),
+        };
+        let controller = zerotier_node::controller::engine::Controller::new(
+            *identity.address.as_bytes(),
+            secret.signing.clone(),
+            crate::storage::SqliteStorage::new(":memory:").unwrap(),
+        );
+        let node =
+            zerotier_node::node::Node::new(identity, zerotier_protocol::world::DEFAULT_PLANET, 1)
+                .unwrap();
+        (
+            node,
+            std::sync::Arc::new(tokio::sync::Mutex::new(controller)),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_controller_joins_its_own_network() {
+        use super::answer_own_config_requests;
+        use zerotier_node::controller::storage::ControllerStorage;
+        use zerotier_node::network::NetworkMembership;
+        use zerotier_node::node::NodeAction;
+
+        let (mut node, controller) = controller_node();
+        let our_address = *node.identity.address.as_bytes();
+        let network_id = {
+            let ctrl = controller.lock().await;
+            let id = ctrl.create_network(0x0ed85c, 1000).await.unwrap();
+            let mut network = ctrl.storage.get_network(id).await.unwrap().unwrap();
+            network.name = "home".into();
+            ctrl.storage.update_network(&network).await.unwrap();
+            id
+        };
+        node.join_network(NetworkMembership::new(network_id, 2800));
+
+        // Private network, not yet authorized: refused, as a remote member is.
+        let now = 1_796_000_000_000;
+        let actions = node.tick(now);
+        assert!(
+            !actions.iter().any(|action| matches!(
+                action,
+                NodeAction::WhoisNeeded { addresses } if addresses.contains(&our_address)
+            )),
+            "the controller must not look itself up"
+        );
+        answer_own_config_requests(&actions, Some(&controller), &mut node, now).await;
+        assert_eq!(
+            node.find_network(network_id).unwrap().status_name(),
+            "ACCESS_DENIED"
+        );
+
+        {
+            let ctrl = controller.lock().await;
+            let mut member = ctrl
+                .storage
+                .get_member(network_id, &our_address)
+                .await
+                .unwrap()
+                .unwrap();
+            member.authorized = true;
+            member.ip_assignments = vec!["10.60.1.1/24".into()];
+            ctrl.storage.upsert_member(&member).await.unwrap();
+        }
+        let later = now + 30_000;
+        let actions = node.flush_config_requests(later);
+        answer_own_config_requests(&actions, Some(&controller), &mut node, later).await;
+        let configured = node.drain_actions();
+        assert!(configured.iter().any(|action| matches!(
+            action,
+            NodeAction::NetworkConfigured { network_id: id, .. } if *id == network_id
+        )));
+        let network = node.find_network(network_id).unwrap();
+        assert_eq!(network.status_name(), "OK");
+        assert_eq!(network.name, "home");
+        assert_eq!(
+            network.our_ips(&our_address).0,
+            vec!["10.60.1.1".parse::<std::net::Ipv4Addr>().unwrap()]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_member_waiting_for_authorization_is_told_so() {
+        use super::handle_controller_actions;
+        use zerotier_crypto::identity::{Address, Identity, PublicKey};
+        use zerotier_node::node::NodeAction;
+        use zerotier_node::peer::PeerState;
+        use zerotier_protocol::verb::Verb;
+        use zerotier_protocol::verbs::error::{ErrorCode, ErrorPayload};
+
+        let (mut node, controller) = controller_node();
+        let network_id = controller
+            .lock()
+            .await
+            .create_network(0x0ed85c, 1000)
+            .await
+            .unwrap();
+        let member = [0x01, 0xf0, 0x81, 0x43, 0x13];
+        let secret = [0x42; 48];
+        node.topology.add_peer(Identity {
+            address: Address::new(member).unwrap(),
+            public_key: PublicKey::from_bytes(&[0x11; 64]).unwrap(),
+            secret: None,
+        });
+        node.topology.get_peer_mut(&member).unwrap().state =
+            PeerState::new_active(secret, 1, 1000, 1000);
+        let from: std::net::SocketAddr = "127.0.0.1:29753".parse().unwrap();
+
+        let request = |network_id| NodeAction::NetworkConfigRequested {
+            requester_address: member,
+            network_id,
+            dict_data: Vec::new(),
+            from,
+            packet_id: 0x0102_0304_0506_0708,
+        };
+        let error_sent = |node: &mut zerotier_node::node::Node| {
+            let actions = node.drain_actions();
+            assert_eq!(actions.len(), 1);
+            let NodeAction::SendTo { data, address } = &actions[0] else {
+                panic!("expected a reply, got {:?}", actions[0]);
+            };
+            assert_eq!(*address, from);
+            let mut packet = data.clone();
+            zerotier_crypto::salsa::dearmor_packet(&secret, &mut packet).unwrap();
+            assert_eq!(Verb::from_byte(packet[27] & 0x1f), Some(Verb::Error));
+            ErrorPayload::deserialize(&packet[28..]).unwrap()
+        };
+
+        handle_controller_actions(&[request(network_id)], &controller, &mut node, 2000).await;
+        let refused = error_sent(&mut node);
+        assert_eq!(refused.error_code, ErrorCode::NetworkAccessDenied);
+        assert_eq!(refused.in_re_verb, Verb::NetworkConfigRequest);
+        assert_eq!(refused.in_re_packet_id, 0x0102_0304_0506_0708);
+        assert_eq!(refused.payload, network_id.to_be_bytes());
+
+        handle_controller_actions(&[request(network_id ^ 1)], &controller, &mut node, 2000).await;
+        assert_eq!(error_sent(&mut node).error_code, ErrorCode::ObjectNotFound);
+    }
+
+    #[tokio::test]
+    async fn without_a_controller_its_own_network_is_not_found() {
+        use super::answer_own_config_requests;
+        use zerotier_node::network::NetworkMembership;
+
+        let (mut node, _) = controller_node();
+        let network_id = u64::from_be_bytes([0, 0, 0x3c, 0xef, 0xa1, 0x54, 0x7e, 0]) << 16 | 1;
+        node.join_network(NetworkMembership::new(network_id, 2800));
+        let now = 1_796_000_000_000;
+        let actions = node.tick(now);
+        answer_own_config_requests(&actions, None, &mut node, now).await;
+        assert_eq!(
+            node.find_network(network_id).unwrap().status_name(),
+            "NOT_FOUND"
+        );
     }
 
     #[test]
