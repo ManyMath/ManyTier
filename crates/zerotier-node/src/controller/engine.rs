@@ -13,11 +13,14 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::config_builder::{build_network_config, serialize_com, serialize_inet_address};
+use super::config_builder::{
+    build_network_config, route_prefix_for, serialize_com, serialize_inet_address,
+    with_route_prefixes,
+};
 use super::dictionary::Dictionary;
 use super::ip_pool;
 use super::storage::ControllerStorage;
-use super::types::{MemberRecord, NetworkRecord};
+use super::types::{ManagedRoute, MemberRecord, NetworkRecord};
 use zerotier_protocol::verbs::network_config::{
     CertificateOfMembership, ComQualifier, NetworkConfigPayload, NetworkCredentialsPayload,
 };
@@ -185,8 +188,16 @@ impl<S: ControllerStorage> Controller<S> {
                     .map_err(|e| ControllerError::StorageError(alloc::format!("{}", e)))?;
 
                 if let Some(ip) = ip_pool::allocate_ipv4(&pools, &assigned) {
-                    // Use /24 prefix by default (most common ZeroTier config)
-                    let ip_str = alloc::format!("{}/24", ip_pool::format_ipv4(ip));
+                    // The prefix of the route that holds the address, or /24
+                    // when no route does.
+                    let routes = self
+                        .storage
+                        .get_routes(network_id)
+                        .await
+                        .map_err(|e| ControllerError::StorageError(alloc::format!("{}", e)))?;
+                    let ip = ip_pool::format_ipv4(ip);
+                    let prefix = route_prefix_for(&ip, &routes).unwrap_or(24);
+                    let ip_str = alloc::format!("{ip}/{prefix}");
                     member.ip_assignments.push(ip_str);
                     self.storage
                         .upsert_member(&member)
@@ -292,6 +303,7 @@ impl<S: ControllerStorage> Controller<S> {
         let dict_data = append_peer_directory(
             dict_data,
             &members,
+            &routes,
             network_id,
             now_ms,
             &self.signing_key,
@@ -375,6 +387,7 @@ impl<S: ControllerStorage> Controller<S> {
 fn append_peer_directory(
     dict_data: Vec<u8>,
     members: &[MemberRecord],
+    routes: &[ManagedRoute],
     network_id: u64,
     now_ms: u64,
     signing_key: &ed25519_dalek::SigningKey,
@@ -383,8 +396,14 @@ fn append_peer_directory(
     let mut dict = Dictionary::deserialize(&dict_data).map_err(|e| {
         ControllerError::StorageError(alloc::format!("dict deserialize failed: {e}"))
     })?;
-    let directory =
-        serialize_peer_directory(members, network_id, now_ms, signing_key, controller_address);
+    let directory = serialize_peer_directory(
+        members,
+        routes,
+        network_id,
+        now_ms,
+        signing_key,
+        controller_address,
+    );
     if !directory.is_empty() {
         dict.add_binary("PM", directory);
     }
@@ -393,6 +412,7 @@ fn append_peer_directory(
 
 fn serialize_peer_directory(
     members: &[MemberRecord],
+    routes: &[ManagedRoute],
     network_id: u64,
     now_ms: u64,
     signing_key: &ed25519_dalek::SigningKey,
@@ -406,17 +426,16 @@ fn serialize_peer_directory(
     buf.extend_from_slice(&(eligible.len() as u16).to_be_bytes());
 
     for member in eligible {
+        let ip_assignments = with_route_prefixes(&member.ip_assignments, routes);
         buf.extend_from_slice(&member.node_id);
         buf.extend(serialize_assignment_inet(
-            member
-                .ip_assignments
+            ip_assignments
                 .iter()
                 .find(|assignment| !assignment.contains(':'))
                 .map(|assignment| assignment.as_str()),
         ));
         buf.extend(serialize_assignment_inet(
-            member
-                .ip_assignments
+            ip_assignments
                 .iter()
                 .find(|assignment| assignment.contains(':'))
                 .map(|assignment| assignment.as_str()),
@@ -818,6 +837,87 @@ mod tests {
 
         // Credentials should have a COM
         assert!(response.credentials.com().is_some());
+    }
+
+    #[test]
+    fn the_peer_directory_gives_members_the_prefix_of_their_route() {
+        let member = MemberRecord {
+            network_id: 0x1122334455000001,
+            node_id: [0x11, 0x22, 0x33, 0x44, 0x55],
+            authorized: true,
+            ip_assignments: vec![String::from("10.60.1.12")],
+            creation_time: 0,
+            last_seen: 0,
+            name: String::new(),
+            revision: 0,
+            last_authorized_time: 0,
+            last_deauthorized_time: 0,
+            active_bridge: false,
+            no_auto_assign_ips: false,
+            capabilities: Vec::new(),
+            tags: Vec::new(),
+        };
+        let routes = [ManagedRoute {
+            target: String::from("10.60.1.0/24"),
+            via: None,
+        }];
+
+        let directory = serialize_peer_directory(
+            &[member],
+            &routes,
+            0x1122334455000001,
+            2000,
+            &test_signing_key(),
+            &test_address(),
+        );
+
+        // Count, node address, then the member's IPv4 address with its prefix.
+        let expected = serialize_inet_address("10.60.1.12", 24);
+        assert_eq!(&directory[7..7 + expected.len()], expected.as_slice());
+    }
+
+    #[tokio::test]
+    async fn a_pool_address_takes_the_prefix_of_its_route() {
+        let storage = InMemoryStorage::new();
+        let ctrl = Controller::new(test_address(), test_signing_key(), storage);
+        let nid = ctrl.create_network(0x000004, 1000).await.unwrap();
+        {
+            let mut nets = ctrl.storage.networks.lock().unwrap();
+            nets[0].private = false;
+        }
+        ctrl.storage
+            .set_ip_pools(
+                nid,
+                &[IpPool {
+                    range_start: [10, 60, 1, 10],
+                    range_end: [10, 60, 1, 250],
+                }],
+            )
+            .await
+            .unwrap();
+        ctrl.storage
+            .set_routes(
+                nid,
+                &[ManagedRoute {
+                    target: String::from("10.60.0.0/16"),
+                    via: None,
+                }],
+            )
+            .await
+            .unwrap();
+
+        let requester = [0x11, 0x22, 0x33, 0x44, 0x55];
+        ctrl.handle_config_request(nid, &requester, 2000)
+            .await
+            .unwrap();
+
+        let member = ctrl
+            .storage
+            .get_member(nid, &requester)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(member.ip_assignments, ["10.60.1.10/16"]);
     }
 
     #[test]

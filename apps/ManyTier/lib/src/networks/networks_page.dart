@@ -394,7 +394,7 @@ class _Dashboard extends StatelessWidget {
         const SizedBox(height: _sectionGap),
         _PeersSection(peers: connection.peers),
         const SizedBox(height: _sectionGap),
-        const _ControllerSection(),
+        _ControllerSection(nodeAddress: connection.status.address),
         const SizedBox(height: _sectionGap),
         const _MoonsSection(),
       ],
@@ -1143,7 +1143,10 @@ class _PeerRow extends StatelessWidget {
 }
 
 class _ControllerSection extends HookConsumerWidget {
-  const _ControllerSection();
+  const _ControllerSection({required this.nodeAddress});
+
+  /// This node's address; the networks it hosts start with it.
+  final String nodeAddress;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1181,7 +1184,10 @@ class _ControllerSection extends HookConsumerWidget {
                     children: <Widget>[
                       for (final ControllerNetworkDetail detail
                           in value) ...<Widget>[
-                        _ControllerNetworkCard(detail: detail),
+                        _ControllerNetworkCard(
+                          key: ValueKey<String>(detail.network.id),
+                          detail: detail,
+                        ),
                         const SizedBox(height: 12),
                       ],
                     ],
@@ -1209,7 +1215,7 @@ class _ControllerSection extends HookConsumerWidget {
         if (!(controllerNetworks.hasError &&
             _controllerIsOff(controllerNetworks.error!))) ...<Widget>[
           const SizedBox(height: 24),
-          const _CreateControllerNetworkForm(),
+          _CreateControllerNetworkForm(nodeAddress: nodeAddress),
         ],
       ],
     );
@@ -1217,7 +1223,7 @@ class _ControllerSection extends HookConsumerWidget {
 }
 
 class _ControllerNetworkCard extends HookConsumerWidget {
-  const _ControllerNetworkCard({required this.detail});
+  const _ControllerNetworkCard({super.key, required this.detail});
 
   final ControllerNetworkDetail detail;
 
@@ -1334,26 +1340,13 @@ class _ControllerNetworkCard extends HookConsumerWidget {
             if (network.ipAssignmentPools.isNotEmpty) ...<Widget>[
               const SizedBox(height: 8),
               Text(
-                network.ipAssignmentPools
-                    .map(
-                      (ControllerIpPool p) =>
-                          '${p.ipRangeStart}-${p.ipRangeEnd}',
-                    )
-                    .join('  '),
+                network.ipAssignmentPools.map(_formatPool).join('  '),
                 style: muted,
               ),
             ],
             if (network.routes.isNotEmpty) ...<Widget>[
               const SizedBox(height: 4),
-              Text(
-                network.routes
-                    .map(
-                      (ControllerRoute r) =>
-                          r.via == null ? r.target : '${r.target} via ${r.via}',
-                    )
-                    .join('  '),
-                style: muted,
-              ),
+              Text(network.routes.map(_formatRoute).join('  '), style: muted),
             ],
             if (error.value != null) ...<Widget>[
               const SizedBox(height: 8),
@@ -1392,6 +1385,7 @@ class _ControllerNetworkCard extends HookConsumerWidget {
               for (int i = 0; i < detail.members.length; i++) ...<Widget>[
                 if (i > 0) const MDivider(),
                 _ControllerMemberRow(
+                  key: ValueKey<String>(detail.members[i].id),
                   network: network,
                   member: detail.members[i],
                 ),
@@ -1421,11 +1415,27 @@ class _EditControllerNetworkDialog extends HookWidget {
     final isPrivate = useState(network.private);
     final broadcast = useState(network.enableBroadcast);
     final nameFocus = useFocusNode();
+    final String initialPools = network.ipAssignmentPools
+        .map(_formatPool)
+        .join('\n');
+    final String initialRoutes = network.routes.map(_formatRoute).join('\n');
+    final poolsController = useMController<String>(initialPools);
+    final routesController = useMController<String>(initialRoutes);
+    final pools = useState(initialPools);
+    final routes = useState(initialRoutes);
+    final poolsFocus = useFocusNode();
+    final routesFocus = useFocusNode();
 
     final int? parsedMtu = int.tryParse(mtu.value.trim());
     final int? parsedMulticast = int.tryParse(multicast.value.trim());
+    final List<ControllerIpPool>? parsedPools = _parsePools(pools.value);
+    final List<ControllerRoute>? parsedRoutes = _parseRoutes(routes.value);
     final bool valid =
-        parsedMtu != null && parsedMtu > 0 && parsedMulticast != null;
+        parsedMtu != null &&
+        _validMtu(parsedMtu) &&
+        parsedMulticast != null &&
+        parsedPools != null &&
+        parsedRoutes != null;
 
     return MDialogContent(
       title: 'Edit controller network',
@@ -1452,7 +1462,8 @@ class _EditControllerNetworkDialog extends HookWidget {
                   label: 'MTU',
                   controller: mtuController,
                   value: mtu,
-                  invalid: parsedMtu == null || parsedMtu <= 0,
+                  invalid: parsedMtu == null || !_validMtu(parsedMtu),
+                  errorText: 'Enter $_minMtu to $_maxMtu.',
                 ),
               ),
               const SizedBox(width: 12),
@@ -1465,6 +1476,54 @@ class _EditControllerNetworkDialog extends HookWidget {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          MField(
+            label: 'Address pools',
+            description:
+                'New members get an address from these ranges. One range '
+                'per line.',
+            focusNode: poolsFocus,
+            errorText: parsedPools == null
+                ? 'Enter each range as two IPv4 addresses, like '
+                      '10.147.17.10-10.147.17.250.'
+                : null,
+            child: MTextField(
+              focusNode: poolsFocus,
+              controller: poolsController,
+              placeholder: '10.147.17.10-10.147.17.250',
+              semanticLabel: 'Address pools',
+              error: parsedPools == null,
+              minLines: 2,
+              maxLines: 4,
+              // One entry per line: Enter starts a new line.
+              keyboardType: TextInputType.multiline,
+              onChanged: (value) => pools.value = value,
+            ),
+          ),
+          const SizedBox(height: 12),
+          MField(
+            label: 'Routes',
+            description:
+                'Networks that members reach through this one, one per line. '
+                'Add "via" and a gateway to route through a member.',
+            focusNode: routesFocus,
+            errorText: parsedRoutes == null
+                ? 'Enter each route as an address with a prefix, like '
+                      '10.147.17.0/24.'
+                : null,
+            child: MTextField(
+              focusNode: routesFocus,
+              controller: routesController,
+              placeholder: '10.147.17.0/24',
+              semanticLabel: 'Routes',
+              error: parsedRoutes == null,
+              minLines: 2,
+              maxLines: 4,
+              // One entry per line: Enter starts a new line.
+              keyboardType: TextInputType.multiline,
+              onChanged: (value) => routes.value = value,
+            ),
           ),
           const SizedBox(height: 16),
           _SwitchRow(
@@ -1498,6 +1557,8 @@ class _EditControllerNetworkDialog extends HookWidget {
                     mtu: parsedMtu,
                     multicastLimit: parsedMulticast,
                     enableBroadcast: broadcast.value,
+                    ipAssignmentPools: parsedPools,
+                    routes: parsedRoutes,
                   ),
                 ),
           child: const Text('Save'),
@@ -1507,18 +1568,26 @@ class _EditControllerNetworkDialog extends HookWidget {
   }
 }
 
+/// The MTUs the service accepts (ZeroTier One's ZT_MIN_MTU and ZT_MAX_MTU).
+const int _minMtu = 1280;
+const int _maxMtu = 10000;
+
+bool _validMtu(int mtu) => mtu >= _minMtu && mtu <= _maxMtu;
+
 class _DialogNumberField extends HookWidget {
   const _DialogNumberField({
     required this.label,
     required this.controller,
     required this.value,
     required this.invalid,
+    this.errorText = 'Enter a valid number.',
   });
 
   final String label;
   final MController<String> controller;
   final ValueNotifier<String> value;
   final bool invalid;
+  final String errorText;
 
   @override
   Widget build(BuildContext context) {
@@ -1528,7 +1597,7 @@ class _DialogNumberField extends HookWidget {
     return MField(
       label: label,
       focusNode: focusNode,
-      errorText: fieldInvalid ? 'Enter a valid number.' : null,
+      errorText: fieldInvalid ? errorText : null,
       child: MTextField(
         focusNode: focusNode,
         controller: controller,
@@ -1572,7 +1641,11 @@ class _SwitchRow extends StatelessWidget {
 }
 
 class _ControllerMemberRow extends HookConsumerWidget {
-  const _ControllerMemberRow({required this.network, required this.member});
+  const _ControllerMemberRow({
+    super.key,
+    required this.network,
+    required this.member,
+  });
 
   final ControllerNetwork network;
   final ControllerMember member;
@@ -1603,25 +1676,22 @@ class _ControllerMemberRow extends HookConsumerWidget {
       }
     }
 
-    Future<void> editIps() async {
-      final List<String>? ips = await showMDialog<List<String>>(
-        context,
-        builder: (BuildContext ctx) {
-          return _EditMemberIpsDialog(member: member);
-        },
-      );
-      if (ips == null || !context.mounted) return;
+    Future<void> edit() async {
+      final ControllerMemberUpdate? update =
+          await showMDialog<ControllerMemberUpdate>(
+            context,
+            builder: (BuildContext ctx) {
+              return _EditMemberDialog(member: member);
+            },
+          );
+      if (update == null || !context.mounted) return;
 
       saving.value = true;
       error.value = null;
       try {
         await ref
             .read(manyTierClientProvider)
-            .updateControllerMember(
-              network.id,
-              member.id,
-              ControllerMemberUpdate(ipAssignments: ips),
-            );
+            .updateControllerMember(network.id, member.id, update);
         if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
@@ -1710,8 +1780,8 @@ class _ControllerMemberRow extends HookConsumerWidget {
               MButton(
                 variant: MButtonVariant.outline,
                 size: MButtonSize.sm,
-                onPressed: saving.value ? null : editIps,
-                child: const Text('Edit IPs'),
+                onPressed: saving.value ? null : edit,
+                child: const Text('Edit'),
               ),
               MButton(
                 variant: member.authorized
@@ -1735,33 +1805,65 @@ class _ControllerMemberRow extends HookConsumerWidget {
   }
 }
 
-class _EditMemberIpsDialog extends HookWidget {
-  const _EditMemberIpsDialog({required this.member});
+/// Edits a member's name and fixed addresses.
+class _EditMemberDialog extends HookWidget {
+  const _EditMemberDialog({required this.member});
 
   final ControllerMember member;
 
   @override
   Widget build(BuildContext context) {
-    final controller = useMController<String>(member.ipAssignments.join('\n'));
+    final theme = MTheme.of(context);
+    final nameController = useMController<String>(member.name);
+    final name = useState(member.name);
+    final ipController = useMController<String>(
+      member.ipAssignments.join('\n'),
+    );
     final value = useState(member.ipAssignments.join('\n'));
+    final nameFocus = useFocusNode();
     final ipFocus = useFocusNode();
+    final List<String> ips = _parseIpList(value.value);
+    final bool ipsValid = ips.every(_isAddressWithPrefix);
 
     return MDialogContent(
-      title: 'Edit member IPs',
+      title: 'Edit member',
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          Text(member.id, style: theme.typography.code),
+          const SizedBox(height: 16),
           MField(
-            label: 'IP assignments',
+            label: 'Name',
+            focusNode: nameFocus,
+            child: MTextField(
+              focusNode: nameFocus,
+              controller: nameController,
+              placeholder: 'Member name',
+              semanticLabel: 'Member name',
+              onChanged: (next) => name.value = next,
+            ),
+          ),
+          const SizedBox(height: 12),
+          MField(
+            label: 'Addresses',
+            description:
+                'Fixed addresses with their prefix, one per line. Leave empty '
+                'to get one from the address pools.',
             focusNode: ipFocus,
+            errorText: ipsValid
+                ? null
+                : 'Enter each address with its prefix, like 10.147.17.5/24.',
             child: MTextField(
               focusNode: ipFocus,
-              controller: controller,
-              placeholder: 'IP assignments',
-              semanticLabel: 'IP assignments',
+              controller: ipController,
+              placeholder: '10.147.17.5/24',
+              semanticLabel: 'Addresses',
+              error: !ipsValid,
               minLines: 3,
               maxLines: 5,
+              // One entry per line: Enter starts a new line.
+              keyboardType: TextInputType.multiline,
               onChanged: (next) => value.value = next,
             ),
           ),
@@ -1774,7 +1876,14 @@ class _EditMemberIpsDialog extends HookWidget {
           child: const Text('Cancel'),
         ),
         MButton(
-          onPressed: () => Navigator.of(context).pop(_parseIpList(value.value)),
+          onPressed: ipsValid
+              ? () => Navigator.of(context).pop(
+                  ControllerMemberUpdate(
+                    name: name.value.trim(),
+                    ipAssignments: ips,
+                  ),
+                )
+              : null,
           child: const Text('Save'),
         ),
       ],
@@ -1782,24 +1891,23 @@ class _EditMemberIpsDialog extends HookWidget {
   }
 }
 
+/// Creates a network hosted by this node. A controller can only create
+/// networks whose IDs start with its own address, so the address is not
+/// asked for.
 class _CreateControllerNetworkForm extends HookConsumerWidget {
-  const _CreateControllerNetworkForm();
+  const _CreateControllerNetworkForm({required this.nodeAddress});
+
+  final String nodeAddress;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = MTheme.of(context);
-    final addressController = useMController<String>('');
     final nameController = useMController<String>('');
-    final address = useState('');
     final name = useState('');
     final creating = useState(false);
     final error = useState<String?>(null);
-    final addressFocus = useFocusNode();
     final nameFocus = useFocusNode();
-
-    final bool validAddress = nodeAddressPattern.hasMatch(address.value.trim());
-    final bool addressInvalid =
-        address.value.trim().isNotEmpty && !validAddress;
+    final bool canCreate = name.value.trim().isNotEmpty && !creating.value;
 
     Future<void> create() async {
       creating.value = true;
@@ -1808,7 +1916,7 @@ class _CreateControllerNetworkForm extends HookConsumerWidget {
         await ref
             .read(manyTierClientProvider)
             .createControllerNetwork(
-              address.value.trim(),
+              nodeAddress,
               update: ControllerNetworkUpdate(
                 name: name.value.trim(),
                 private: true,
@@ -1817,9 +1925,7 @@ class _CreateControllerNetworkForm extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
         if (!context.mounted) return;
-        addressController.value = '';
         nameController.value = '';
-        address.value = '';
         name.value = '';
       } on ManyTierException catch (e) {
         if (context.mounted) error.value = _errorText(e);
@@ -1834,25 +1940,6 @@ class _CreateControllerNetworkForm extends HookConsumerWidget {
         Text('Create controller network', style: theme.typography.title),
         const SizedBox(height: 16),
         MField(
-          label: 'Controller address',
-          focusNode: addressFocus,
-          errorText: addressInvalid
-              ? 'Enter a 10-digit controller address.'
-              : null,
-          child: MTextField(
-            focusNode: addressFocus,
-            controller: addressController,
-            placeholder: '10-digit node address',
-            semanticLabel: 'Controller address',
-            error: addressInvalid,
-            onChanged: (value) => address.value = value,
-            onSubmitted: (_) {
-              if (validAddress && !creating.value) create();
-            },
-          ),
-        ),
-        const SizedBox(height: 12),
-        MField(
           label: 'Name',
           focusNode: nameFocus,
           child: MTextField(
@@ -1862,7 +1949,7 @@ class _CreateControllerNetworkForm extends HookConsumerWidget {
             semanticLabel: 'New controller network name',
             onChanged: (value) => name.value = value,
             onSubmitted: (_) {
-              if (validAddress && !creating.value) create();
+              if (canCreate) create();
             },
           ),
         ),
@@ -1872,12 +1959,99 @@ class _CreateControllerNetworkForm extends HookConsumerWidget {
         ],
         const SizedBox(height: 16),
         MButton(
-          onPressed: validAddress && !creating.value ? create : null,
+          onPressed: canCreate ? create : null,
           child: Text(creating.value ? 'Creating...' : 'Create'),
         ),
       ],
     );
   }
+}
+
+String _formatPool(ControllerIpPool pool) =>
+    '${pool.ipRangeStart}-${pool.ipRangeEnd}';
+
+String _formatRoute(ControllerRoute route) =>
+    route.via == null ? route.target : '${route.target} via ${route.via}';
+
+List<int>? _ipv4(String text) {
+  try {
+    return Uri.parseIPv4Address(text);
+  } on FormatException {
+    return null;
+  }
+}
+
+bool _isIpAddress(String text) {
+  if (_ipv4(text) != null) return true;
+  if (!text.contains(':')) return false;
+  try {
+    Uri.parseIPv6Address(text);
+    return true;
+  } on FormatException {
+    return false;
+  }
+}
+
+Iterable<String> _lines(String text) => text
+    .split('\n')
+    .map((String line) => line.trim())
+    .where((String line) => line.isNotEmpty);
+
+/// Address pools typed one per line as `start-end`, or null when a line is
+/// not two IPv4 addresses in order.
+List<ControllerIpPool>? _parsePools(String text) {
+  final List<ControllerIpPool> pools = <ControllerIpPool>[];
+  for (final String line in _lines(text)) {
+    final List<String> ends = line
+        .split('-')
+        .map((String part) => part.trim())
+        .toList();
+    if (ends.length != 2) return null;
+    final List<int>? start = _ipv4(ends[0]);
+    final List<int>? end = _ipv4(ends[1]);
+    if (start == null || end == null) return null;
+    int value(List<int> octets) =>
+        octets.fold(0, (int sum, int octet) => sum * 256 + octet);
+    if (value(start) > value(end)) return null;
+    pools.add(ControllerIpPool(ipRangeStart: ends[0], ipRangeEnd: ends[1]));
+  }
+  return pools;
+}
+
+/// Routes typed one per line as `target/prefix` or
+/// `target/prefix via gateway`, or null when a line is neither.
+List<ControllerRoute>? _parseRoutes(String text) {
+  final List<ControllerRoute> routes = <ControllerRoute>[];
+  for (final String line in _lines(text)) {
+    final List<String> words = line.split(RegExp(r'\s+'));
+    if (words.length != 1 && (words.length != 3 || words[1] != 'via')) {
+      return null;
+    }
+    final List<String> target = words[0].split('/');
+    if (target.length != 2 || !_isIpAddress(target[0])) return null;
+    final int? prefix = int.tryParse(target[1]);
+    final int maxPrefix = target[0].contains(':') ? 128 : 32;
+    if (prefix == null || prefix < 0 || prefix > maxPrefix) return null;
+    if (words.length == 3 && !_isIpAddress(words[2])) return null;
+    routes.add(
+      ControllerRoute(
+        target: words[0],
+        via: words.length == 3 ? words[2] : null,
+      ),
+    );
+  }
+  return routes;
+}
+
+/// An IPv4 or IPv6 address, with an optional prefix length, as a member's
+/// fixed address is written.
+bool _isAddressWithPrefix(String text) {
+  final List<String> parts = text.split('/');
+  if (parts.length > 2 || !_isIpAddress(parts[0])) return false;
+  if (parts.length == 1) return true;
+  final int? prefix = int.tryParse(parts[1]);
+  final int maxPrefix = parts[0].contains(':') ? 128 : 32;
+  return prefix != null && prefix >= 0 && prefix <= maxPrefix;
 }
 
 List<String> _parseIpList(String value) {

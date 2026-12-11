@@ -17,6 +17,18 @@ fn format_mac(mac: &[u8; 6]) -> String {
     )
 }
 
+/// The prefix of the most specific on-link route holding `ip`, as ZeroTier
+/// takes a member's netmask from the network's routes, or the host prefix
+/// when no route holds it.
+fn route_prefix(net: &zerotier_node::network::NetworkMembership, ip: std::net::IpAddr) -> u8 {
+    net.routes
+        .iter()
+        .filter(|route| route.via.is_none() && route.contains(ip))
+        .map(|route| route.prefix)
+        .max()
+        .unwrap_or(if ip.is_ipv4() { 32 } else { 128 })
+}
+
 /// Build a NetworkResponse from a NetworkMembership and our address.
 fn membership_to_response(
     net: &zerotier_node::network::NetworkMembership,
@@ -40,12 +52,12 @@ fn membership_to_response(
     }
     if let Some(ip) = net.assigned_ipv4 {
         if member_ipv4.map(|(member_ip, _)| member_ip) != Some(ip) {
-            assigned.push(format!("{}/32", ip));
+            assigned.push(format!("{}/{}", ip, route_prefix(net, ip.into())));
         }
     }
     if let Some(ip) = net.assigned_ipv6 {
         if member_ipv6.map(|(member_ip, _)| member_ip) != Some(ip) {
-            assigned.push(format!("{}/128", ip));
+            assigned.push(format!("{}/{}", ip, route_prefix(net, ip.into())));
         }
     }
 
@@ -215,7 +227,7 @@ mod tests {
     use std::collections::HashMap;
     use tokio::sync::Mutex;
     use zerotier_crypto::identity::{Address, Identity, PublicKey};
-    use zerotier_node::network::NetworkMember;
+    use zerotier_node::network::{NetworkMember, Route};
     use zerotier_node::node::Node;
     use zerotier_protocol::world::DEFAULT_PLANET;
 
@@ -271,6 +283,29 @@ mod tests {
 
         let host_only = membership_to_response(net, &our_addr, String::new());
         assert_eq!(host_only.assigned_addresses, ["10.70.1.10/32"]);
+
+        // With routes, the most specific on-link route holding the address
+        // gives its prefix; a default route through a gateway does not.
+        net.routes = vec![
+            Route {
+                target: "0.0.0.0".parse().unwrap(),
+                prefix: 0,
+                via: Some("10.70.1.1".parse().unwrap()),
+            },
+            Route {
+                target: "10.70.0.0".parse().unwrap(),
+                prefix: 16,
+                via: None,
+            },
+            Route {
+                target: "10.70.1.0".parse().unwrap(),
+                prefix: 24,
+                via: None,
+            },
+        ];
+        let routed = membership_to_response(net, &our_addr, String::new());
+        assert_eq!(routed.assigned_addresses, ["10.70.1.10/24"]);
+        net.routes.clear();
 
         net.members.push(NetworkMember {
             zt_address: our_addr,

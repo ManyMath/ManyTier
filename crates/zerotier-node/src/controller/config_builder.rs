@@ -105,12 +105,13 @@ pub fn build_network_config(
     }
 
     // I: IP assignments binary
-    if !member.ip_assignments.is_empty() {
-        dict.add_binary("I", serialize_ip_assignments(&member.ip_assignments));
+    let ip_assignments = with_route_prefixes(&member.ip_assignments, routes);
+    if !ip_assignments.is_empty() {
+        dict.add_binary("I", serialize_ip_assignments(&ip_assignments));
     }
 
     // RT: Routes binary
-    dict.add_binary("RT", serialize_routes(routes, &member.ip_assignments));
+    dict.add_binary("RT", serialize_routes(routes, &ip_assignments));
 
     // CAP: this member's own granted capabilities (see doc comment above for
     // why this must live here rather than only in a NETWORK_CREDENTIALS push).
@@ -275,6 +276,47 @@ fn serialize_routes_from_ips(ips: &[String]) -> Vec<u8> {
         }
     }
     buf
+}
+
+/// Gives each address typed without a prefix the prefix of the network
+/// route that contains it, as ZeroTier One's controller takes a member's
+/// netmask from the network's routes. Of several such routes the most
+/// specific wins; only on-link routes count, since a route through a
+/// gateway (a default route, say) says nothing about the member's own
+/// subnet. An address no route contains keeps the host prefix.
+pub fn with_route_prefixes(assignments: &[String], routes: &[ManagedRoute]) -> Vec<String> {
+    assignments
+        .iter()
+        .map(|ip| match route_prefix_for(ip, routes) {
+            Some(prefix) if !ip.contains('/') => alloc::format!("{ip}/{prefix}"),
+            _ => ip.clone(),
+        })
+        .collect()
+}
+
+/// The prefix of the most specific on-link route containing `ip`.
+pub fn route_prefix_for(ip: &str, routes: &[ManagedRoute]) -> Option<u8> {
+    let ip = ip.split('/').next().unwrap_or_default();
+    routes
+        .iter()
+        .filter(|route| route.via.is_none())
+        .filter_map(|route| {
+            let (target, prefix) = parse_ip_prefix(&route.target)?;
+            let contains = match (parse_ipv4(&target), parse_ipv4(ip)) {
+                (Some(target), Some(ip)) => {
+                    prefix <= 32 && apply_ipv4_mask(&target, prefix) == apply_ipv4_mask(&ip, prefix)
+                }
+                _ => match (parse_ipv6(&target), parse_ipv6(ip)) {
+                    (Some(target), Some(ip)) => {
+                        prefix <= 128
+                            && apply_ipv6_mask(&target, prefix) == apply_ipv6_mask(&ip, prefix)
+                    }
+                    _ => false,
+                },
+            };
+            contains.then_some(prefix)
+        })
+        .max()
 }
 
 /// Parse "ip/prefix" into (ip_string, prefix_u8).
@@ -447,6 +489,51 @@ mod tests {
             signer_address: [0x01, 0x02, 0x03, 0x04, 0x05],
             signature: [0xAA; 96],
         }
+    }
+
+    #[test]
+    fn an_address_without_a_prefix_takes_the_prefix_of_its_route() {
+        let route = |target: &str, via: Option<&str>| ManagedRoute {
+            target: String::from(target),
+            via: via.map(String::from),
+        };
+        let routes = vec![
+            route("0.0.0.0/0", Some("10.60.1.1")),
+            route("10.60.0.0/16", None),
+            route("10.60.1.0/24", None),
+            route("fd00:60::/64", None),
+        ];
+        let mut member = test_member();
+        member.ip_assignments = vec![
+            String::from("10.60.1.12"),
+            String::from("10.60.2.7"),
+            String::from("192.168.5.5"),
+            String::from("10.60.1.13/28"),
+            String::from("fd00:60::12"),
+        ];
+
+        let bytes = build_network_config(
+            &test_network(),
+            &member,
+            &routes,
+            &test_com(),
+            5000000,
+            &[],
+            &[],
+        );
+        let dict = Dictionary::deserialize(&bytes).unwrap();
+
+        // The most specific route that holds each address gives its prefix;
+        // an address no route holds keeps the host prefix, and a typed
+        // prefix stands.
+        let expected = serialize_ip_assignments(&[
+            String::from("10.60.1.12/24"),
+            String::from("10.60.2.7/16"),
+            String::from("192.168.5.5/32"),
+            String::from("10.60.1.13/28"),
+            String::from("fd00:60::12/64"),
+        ]);
+        assert_eq!(dict.get_binary("I"), Some(expected.as_slice()));
     }
 
     #[test]

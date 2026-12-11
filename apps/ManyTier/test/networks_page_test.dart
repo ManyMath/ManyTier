@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:manytier_app/src/networks/networks_page.dart';
 import 'package:manytier_app/src/state/connection.dart';
+import 'package:manytier_app/src/state/controller_networks.dart';
 import 'package:manytier_app/src/state/embedded_runtime_lifecycle.dart';
 import 'package:manytier_app/src/state/service_lifecycle.dart';
 import 'package:manytier_app/src/state/service_registration.dart';
@@ -455,9 +456,7 @@ void main() {
   });
 
   group('NetworksPage status', () {
-    testWidgets('says the node is offline only when it is', (
-      tester,
-    ) async {
+    testWidgets('says the node is offline only when it is', (tester) async {
       final client = FakeManyTierClient();
 
       await tester.pumpWidget(_app(client));
@@ -678,6 +677,42 @@ void main() {
       expect(find.text('10.147.17.20'), findsOneWidget);
     });
 
+    testWidgets('shows a node asking to join without a manual refresh', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient(
+        controllerNetworks: <ControllerNetwork>[_controllerNetwork()],
+        controllerMembers: <String, List<ControllerMember>>{
+          'abcdef0123000001': <ControllerMember>[],
+        },
+      );
+
+      await tester.pumpWidget(
+        _app(
+          client,
+          overrides: <Override>[
+            controllerRefreshIntervalProvider.overrideWithValue(Duration.zero),
+          ],
+        ),
+      );
+      await _useTallSurface(tester);
+      await _settle(tester);
+      expect(find.text('No members'), findsOneWidget);
+
+      // A node asks to join; the controller records it as pending.
+      client.controllerMembers_['abcdef0123000001'] = <ControllerMember>[
+        _controllerMember(),
+      ];
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(NetworksPage)),
+      );
+      await container.read(daemonConnectionProvider.notifier).refresh();
+      await _settle(tester);
+
+      expect(find.text('feedface01'), findsOneWidget);
+      expect(find.text('Pending'), findsOneWidget);
+    });
+
     testWidgets('badges a network only when it is public', (tester) async {
       final client = FakeManyTierClient(
         controllerNetworks: <ControllerNetwork>[
@@ -693,7 +728,9 @@ void main() {
       expect(find.text('Public'), findsOneWidget);
     });
 
-    testWidgets('authorizes a member and edits IP assignments', (tester) async {
+    testWidgets('authorizes a member and edits its name and addresses', (
+      tester,
+    ) async {
       final client = FakeManyTierClient(
         controllerNetworks: <ControllerNetwork>[_controllerNetwork()],
         controllerMembers: <String, List<ControllerMember>>{
@@ -714,19 +751,113 @@ void main() {
       expect(find.text('Authorized'), findsNothing);
       expect(find.widgetWithText(MButton, 'Deauthorize'), findsOneWidget);
 
-      final editIps = find.widgetWithText(MButton, 'Edit IPs');
-      await tester.ensureVisible(editIps);
-      await tester.tap(editIps);
+      // The member's own Edit; the network's comes first.
+      final edit = find.widgetWithText(MButton, 'Edit').last;
+      await tester.ensureVisible(edit);
+      await tester.tap(edit);
       await _settle(tester);
+      expect(find.text('Edit member'), findsOneWidget);
+      // Enter adds a line rather than closing the keyboard.
+      final addresses = find.descendant(
+        of: find.byWidgetPredicate(
+          (Widget w) => w is MTextField && w.semanticLabel == 'Addresses',
+        ),
+        matching: find.byType(EditableText),
+      );
+      expect(
+        tester.widget<EditableText>(addresses).keyboardType,
+        TextInputType.multiline,
+      );
+      final save = find.widgetWithText(MButton, 'Save');
       await tester.enterText(
-        _textFieldWithPlaceholder('IP assignments'),
-        '10.147.17.30\n10.147.17.31',
+        _textFieldWithPlaceholder('10.147.17.5/24'),
+        '10.147.17.300',
       );
       await tester.pump();
-      await tester.tap(find.widgetWithText(MButton, 'Save'));
+      expect(tester.widget<MButton>(save).onPressed, isNull);
+      await tester.enterText(
+        _textFieldWithPlaceholder('10.147.17.5/24'),
+        '10.147.17.30/24\n10.147.17.31',
+      );
+      await tester.enterText(_textFieldWithPlaceholder('Member name'), 'Desk');
+      await tester.pump();
+      await tester.tap(save);
       await _settle(tester);
 
-      expect(find.text('10.147.17.30  10.147.17.31'), findsOneWidget);
+      expect(find.text('10.147.17.30/24  10.147.17.31'), findsOneWidget);
+      expect(find.text('Desk'), findsOneWidget);
+    });
+
+    testWidgets('edits the address pools and routes of a network', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient(
+        controllerNetworks: <ControllerNetwork>[_controllerNetwork()],
+      );
+
+      await tester.pumpWidget(_app(client));
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      final edit = find.widgetWithText(MButton, 'Edit');
+      await tester.ensureVisible(edit);
+      await tester.tap(edit);
+      await _settle(tester);
+
+      final pools = find.byWidgetPredicate(
+        (Widget w) => w is MTextField && w.semanticLabel == 'Address pools',
+      );
+      final routes = find.byWidgetPredicate(
+        (Widget w) => w is MTextField && w.semanticLabel == 'Routes',
+      );
+      final save = find.widgetWithText(MButton, 'Save');
+      for (final Finder field in <Finder>[pools, routes]) {
+        final editable = find.descendant(
+          of: field,
+          matching: find.byType(EditableText),
+        );
+        expect(
+          tester.widget<EditableText>(editable).keyboardType,
+          TextInputType.multiline,
+        );
+      }
+
+      final mtu = find.byWidgetPredicate(
+        (Widget w) => w is MTextField && w.semanticLabel == 'MTU',
+      );
+      await tester.enterText(mtu, '100');
+      await tester.pump();
+      expect(find.text('Enter 1280 to 10000.'), findsOneWidget);
+      expect(tester.widget<MButton>(save).onPressed, isNull);
+      await tester.enterText(mtu, '2800');
+
+      await tester.enterText(pools, '10.60.1.250-10.60.1.10');
+      await tester.pump();
+      expect(tester.widget<MButton>(save).onPressed, isNull);
+
+      await tester.enterText(
+        pools,
+        '10.60.1.10-10.60.1.99\n10.60.1.200-10.60.1.250',
+      );
+      await tester.enterText(
+        routes,
+        '10.60.1.0/24\n10.70.0.0/16 via 10.60.1.1',
+      );
+      await tester.pump();
+      expect(tester.widget<MButton>(save).onPressed, isNotNull);
+      await tester.tap(save);
+      await _settle(tester);
+
+      expect(
+        find.text('10.60.1.10-10.60.1.99  10.60.1.200-10.60.1.250'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('10.60.1.0/24  10.70.0.0/16 via 10.60.1.1'),
+        findsOneWidget,
+      );
+      final ControllerNetwork saved = client.controllerNetworks_.single;
+      expect(saved.routes.last.via, '10.60.1.1');
     });
 
     testWidgets('creates and deletes a controller network', (tester) async {
@@ -736,13 +867,13 @@ void main() {
       await _useTallSurface(tester);
       await _settle(tester);
 
+      // The network is created under this node's address, not one typed in.
+      expect(_textFieldWithPlaceholder('10-digit node address'), findsNothing);
       final create = find.widgetWithText(MButton, 'Create');
       expect(tester.widget<MButton>(create).onPressed, isNull);
-
-      await tester.enterText(
-        _textFieldWithPlaceholder('10-digit node address'),
-        'abcdef0123',
-      );
+      await tester.enterText(_textFieldWithPlaceholder('Network name'), '  ');
+      await tester.pump();
+      expect(tester.widget<MButton>(create).onPressed, isNull);
       await tester.enterText(_textFieldWithPlaceholder('Network name'), 'Lab');
       await tester.pump();
 
