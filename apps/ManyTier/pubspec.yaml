@@ -23,18 +23,18 @@ dependencies:
     path: ../../packages/zerotier_flutter
   manyui:
     git:
-      url: https://github.com/ManyMath/ManyUI.git
-      ref: d5b8881a8a582ef0f6f5989addd6ab1fd4ef144c
+      url: ssh://git@ssh.manymath.com:2222/sneurlax/manyui.git
+      ref: e06d1d5258fb03cbded11cf652214791bf4aee2d
       path: manyui
   manyui_hooks:
     git:
-      url: https://github.com/ManyMath/ManyUI.git
-      ref: d5b8881a8a582ef0f6f5989addd6ab1fd4ef144c
+      url: ssh://git@ssh.manymath.com:2222/sneurlax/manyui.git
+      ref: e06d1d5258fb03cbded11cf652214791bf4aee2d
       path: manyui_hooks
   manyui_riverpod:
     git:
-      url: https://github.com/ManyMath/ManyUI.git
-      ref: d5b8881a8a582ef0f6f5989addd6ab1fd4ef144c
+      url: ssh://git@ssh.manymath.com:2222/sneurlax/manyui.git
+      ref: e06d1d5258fb03cbded11cf652214791bf4aee2d
       path: manyui_riverpod
 
 # manyui is unpublished, so it comes from a pinned commit of its public git
@@ -64,8 +64,8 @@ dependency_overrides:
     path: ../../packages/zerotier
   manyui:
     git:
-      url: https://github.com/ManyMath/ManyUI.git
-      ref: d5b8881a8a582ef0f6f5989addd6ab1fd4ef144c
+      url: ssh://git@ssh.manymath.com:2222/sneurlax/manyui.git
+      ref: e06d1d5258fb03cbded11cf652214791bf4aee2d
       path: manyui
 
 dev_dependencies:

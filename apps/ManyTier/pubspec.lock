@@ -233,27 +233,27 @@ packages:
     dependency: "direct main"
     description:
       path: manyui
-      ref: d5b8881a8a582ef0f6f5989addd6ab1fd4ef144c
-      resolved-ref: d5b8881a8a582ef0f6f5989addd6ab1fd4ef144c
-      url: "https://github.com/ManyMath/ManyUI.git"
+      ref: "e06d1d5258fb03cbded11cf652214791bf4aee2d"
+      resolved-ref: "e06d1d5258fb03cbded11cf652214791bf4aee2d"
+      url: "ssh://git@ssh.manymath.com:2222/sneurlax/manyui.git"
     source: git
     version: "0.1.1"
   manyui_hooks:
     dependency: "direct main"
     description:
       path: manyui_hooks
-      ref: d5b8881a8a582ef0f6f5989addd6ab1fd4ef144c
-      resolved-ref: d5b8881a8a582ef0f6f5989addd6ab1fd4ef144c
-      url: "https://github.com/ManyMath/ManyUI.git"
+      ref: "e06d1d5258fb03cbded11cf652214791bf4aee2d"
+      resolved-ref: "e06d1d5258fb03cbded11cf652214791bf4aee2d"
+      url: "ssh://git@ssh.manymath.com:2222/sneurlax/manyui.git"
     source: git
     version: "0.1.0-dev"
   manyui_riverpod:
     dependency: "direct main"
     description:
       path: manyui_riverpod
-      ref: d5b8881a8a582ef0f6f5989addd6ab1fd4ef144c
-      resolved-ref: d5b8881a8a582ef0f6f5989addd6ab1fd4ef144c
-      url: "https://github.com/ManyMath/ManyUI.git"
+      ref: "e06d1d5258fb03cbded11cf652214791bf4aee2d"
+      resolved-ref: "e06d1d5258fb03cbded11cf652214791bf4aee2d"
+      url: "ssh://git@ssh.manymath.com:2222/sneurlax/manyui.git"
     source: git
     version: "0.1.0-dev"
   matcher:
