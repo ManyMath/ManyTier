@@ -5,9 +5,9 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:manyui/manyui.dart';
 import 'package:manyui_hooks/manyui_hooks.dart';
-import 'package:manyui_riverpod/manyui_riverpod.dart';
 import 'package:zerotier/zerotier.dart';
 
+import '../branding.dart';
 import '../connections/connections_dialog.dart';
 import '../embedded/embedded_virtual_network_channel.dart';
 import '../state/connection.dart';
@@ -26,10 +26,14 @@ class NetworksPage extends HookConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = MTheme.of(context);
     final connection = ref.watch(daemonConnectionProvider);
+    final settings = ref.watch(connectionSettingsProvider);
 
     return MScaffold(
       header: MAppHeader(
         title: 'ManyTier',
+        // Which node the console is talking to.
+        subtitle: settings.label,
+        leading: const ManyTierMark(),
         actions: <Widget>[
           MButton(
             variant: MButtonVariant.ghost,
@@ -37,16 +41,7 @@ class NetworksPage extends HookConsumerWidget {
             semanticLabel: 'Connections',
             child: const Text('Connections'),
           ),
-          MButton(
-            variant: MButtonVariant.ghost,
-            onPressed: () => ref.toggleMThemeMode(themeModeProvider),
-            semanticLabel: 'Toggle theme',
-            child: MIcon(
-              ref.watchMThemeMode(themeModeProvider) == MThemeMode.dark
-                  ? MIconData.sun
-                  : MIconData.moon,
-            ),
-          ),
+          const ThemeToggleButton(),
         ],
       ),
       body: switch (connection) {

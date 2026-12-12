@@ -13,15 +13,16 @@ class ManyTierApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watchMThemeMode(themeModeProvider);
-    // Neither provider holds widget-visible state -- watching just
-    // instantiates them: one loads persisted settings at startup, the
-    // other listens for changes and writes them back.
+    // None of these holds widget-visible state -- watching just
+    // instantiates them: the loaders restore the saved theme and
+    // connections at startup, the last writes connection changes back.
+    ref.watch(themeModeLoaderProvider);
     ref.watch(connectionsLoaderProvider);
     ref.watch(connectionsPersistenceProvider);
     return MWidgetsApp(
       title: 'ManyTier',
-      theme: MThemeData.light(),
-      darkTheme: MThemeData.dark(),
+      theme: manyTierLightTheme(),
+      darkTheme: manyTierDarkTheme(),
       themeMode: mode,
       debugShowCheckedModeBanner: false,
       home: const NetworksPage(),

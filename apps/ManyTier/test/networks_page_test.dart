@@ -3,13 +3,16 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:manytier_app/src/branding.dart';
 import 'package:manytier_app/src/networks/networks_page.dart';
 import 'package:manytier_app/src/state/connection.dart';
 import 'package:manytier_app/src/state/controller_networks.dart';
 import 'package:manytier_app/src/state/embedded_runtime_lifecycle.dart';
 import 'package:manytier_app/src/state/service_lifecycle.dart';
 import 'package:manytier_app/src/state/service_registration.dart';
+import 'package:manytier_app/src/theme.dart';
 import 'package:manyui/manyui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zerotier/virtual_network.dart';
 import 'package:zerotier/zerotier.dart';
 
@@ -395,6 +398,113 @@ void main() {
       expect(find.text('Embedded node'), findsOneWidget);
       expect(find.text('VPN/TUN device'), findsNothing);
       expect(find.textContaining('Available'), findsNothing);
+    });
+  });
+
+  group('NetworksPage header', () {
+    testWidgets('shows the mark, the name and the connection', (tester) async {
+      await tester.pumpWidget(_app(FakeManyTierClient()));
+      await _settle(tester);
+
+      expect(find.byType(ManyTierMark), findsOneWidget);
+      expect(find.text('ManyTier'), findsOneWidget);
+      expect(find.text('Local'), findsOneWidget);
+    });
+  });
+
+  group('Connections dialog', () {
+    testWidgets('forgets a connection from an icon button with a tooltip', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      await tester.pumpWidget(
+        _app(
+          FakeManyTierClient(),
+          overrides: <Override>[
+            connectionsProvider.overrideWith(
+              (ref) => const <SavedConnection>[
+                SavedConnection(id: 'a', label: 'Local'),
+                SavedConnection(id: 'b', label: 'Lab', host: '10.0.0.2'),
+              ],
+            ),
+            activeConnectionIdProvider.overrideWith((ref) => 'a'),
+          ],
+        ),
+      );
+      await _settle(tester);
+
+      await tester.tap(find.widgetWithText(MButton, 'Connections'));
+      await _settle(tester);
+      final forget = find.byWidgetPredicate(
+        (Widget w) => w is MIconButton && w.label == 'Forget Lab',
+      );
+      expect(forget, findsOneWidget);
+      expect(
+        tester.widget<MIconButton>(forget).variant,
+        MButtonVariant.destructiveGhost,
+      );
+
+      await tester.tap(forget);
+      await _settle(tester);
+      expect(find.text("Forget 'Lab'?"), findsOneWidget);
+      await tester.tap(find.widgetWithText(MButton, 'Forget'));
+      await _settle(tester);
+
+      expect(find.text('10.0.0.2:9993'), findsNothing);
+      expect(find.text('127.0.0.1:9993'), findsOneWidget);
+    });
+  });
+
+  group('NetworksPage theme toggle', () {
+    setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
+
+    testWidgets('starts from the platform theme while the mode is system', (
+      tester,
+    ) async {
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+
+      await tester.pumpWidget(_app(FakeManyTierClient()));
+      await _settle(tester);
+
+      Finder icon(MIconData data) =>
+          find.byWidgetPredicate((Widget w) => w is MIcon && w.icon == data);
+      // The screen is dark, so the press offers the light theme, and says so.
+      expect(icon(MIconData.sun), findsOneWidget);
+      expect(icon(MIconData.moon), findsNothing);
+
+      await tester.tap(find.bySemanticsLabel('Use light theme'));
+      await _settle(tester);
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(NetworksPage)),
+      );
+      expect(container.read(themeModeProvider), MThemeMode.light);
+      expect(icon(MIconData.moon), findsOneWidget);
+      expect(find.bySemanticsLabel('Use dark theme'), findsOneWidget);
+    });
+
+    testWidgets('keeps the choice for the next start', (tester) async {
+      await tester.pumpWidget(_app(FakeManyTierClient()));
+      await _settle(tester);
+      await tester.tap(find.bySemanticsLabel('Use dark theme'));
+      await _settle(tester);
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('manytier.themeMode'), 'dark');
+
+      // A new start restores it.
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      await container.read(themeModeLoaderProvider.future);
+      expect(container.read(themeModeProvider), MThemeMode.dark);
+    });
+
+    test('follows the system when nothing is saved', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      await container.read(themeModeLoaderProvider.future);
+      expect(container.read(themeModeProvider), MThemeMode.system);
     });
   });
 

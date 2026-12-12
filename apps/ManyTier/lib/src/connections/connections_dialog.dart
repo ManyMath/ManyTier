@@ -74,10 +74,11 @@ class _ConnectionRow extends HookConsumerWidget {
                 ref.read(connectionsControllerProvider).switchTo(connection.id),
       semanticLabel: 'Switch to ${connection.label}',
       trailing: connections.length > 1
-          ? MButton(
+          ? MIconButton(
+              icon: MIconData.close,
+              label: 'Forget ${connection.label}',
               variant: MButtonVariant.destructiveGhost,
               size: MButtonSize.sm,
-              semanticLabel: 'Forget ${connection.label}',
               onPressed: () async {
                 final confirmed = await showMConfirmDialog(
                   context,
@@ -92,7 +93,6 @@ class _ConnectionRow extends HookConsumerWidget {
                   ref.read(connectionsControllerProvider).forget(connection.id);
                 }
               },
-              child: MIcon(MIconData.close),
             )
           : null,
     );
