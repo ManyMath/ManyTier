@@ -81,13 +81,10 @@ class _ConnectionRow extends HookConsumerWidget {
               onPressed: () async {
                 final confirmed = await showMConfirmDialog(
                   context,
-                  title: 'Forget connection?',
-                  content: Builder(
-                    builder: (BuildContext ctx) => Text(
-                      connection.label,
-                      style: MTheme.of(ctx).typography.code,
-                    ),
-                  ),
+                  title: "Forget '${connection.label}'?",
+                  message:
+                      'The console stops listing this connection. The node '
+                      'itself is not changed.',
                   confirmLabel: 'Forget',
                   confirmVariant: MButtonVariant.destructive,
                 );

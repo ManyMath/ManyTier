@@ -62,7 +62,7 @@ class NetworksPage extends HookConsumerWidget {
         ),
         _ => Center(
           child: Text(
-            'Connecting to local service...',
+            'Connecting to the service...',
             style: theme.typography.bodySmall.copyWith(
               color: theme.colors.mutedForeground,
             ),
@@ -348,9 +348,12 @@ class _ErrorView extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text('Service error', style: theme.typography.headlineSmall),
+        Text('Could not load this node', style: theme.typography.headlineSmall),
         const SizedBox(height: 12),
-        MAlert(variant: MAlertVariant.destructive, message: _errorText(error)),
+        MAlert(
+          variant: MAlertVariant.destructive,
+          message: _errorDetail(error),
+        ),
         const SizedBox(height: 24),
         MButton(
           variant: MButtonVariant.outline,
@@ -446,13 +449,15 @@ class _LaunchAgentStatus extends StatelessWidget {
     final error = registration.error;
     final snapshot = registration.snapshot;
 
-    final String message;
+    // Not installed is said by the Install at login button, and a check in
+    // progress is not worth a line.
+    final String? message;
     if (unavailableReason != null) {
       message = unavailableReason!;
-    } else if (registration.loading) {
-      message = 'Checking login service...';
-    } else if (snapshot == null || !snapshot.installed) {
-      message = 'Login service is not installed.';
+    } else if (registration.loading ||
+        snapshot == null ||
+        !snapshot.installed) {
+      message = null;
     } else if (snapshot.loaded) {
       message = 'Login service is installed and loaded.';
     } else {
@@ -462,7 +467,7 @@ class _LaunchAgentStatus extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text(message, style: muted),
+        if (message != null) Text(message, style: muted),
         if (snapshot?.installed ?? false) ...<Widget>[
           const SizedBox(height: 4),
           Text(snapshot!.plistPath, style: theme.typography.code),
@@ -526,8 +531,9 @@ class _EmbeddedRuntimePanel extends ConsumerWidget {
         MSectionHeader(
           title: 'Embedded node',
           titleStyle: section ? null : theme.typography.title,
+          // Stopped is the default, and the Start button says so.
           description: runtime == null
-              ? 'The embedded node is stopped.'
+              ? null
               : 'Listening on '
                     '${runtime.config.udpHost}:${runtime.config.udpPort}.',
           status: runtime == null
@@ -539,7 +545,6 @@ class _EmbeddedRuntimePanel extends ConsumerWidget {
           controller.preview(config: runtime?.config),
           style: theme.typography.code,
         ),
-        const SizedBox(height: 12),
         _VirtualNetworkSupportStatus(support: virtualNetworkSupport),
         if (unavailableReason != null) ...<Widget>[
           const SizedBox(height: 8),
@@ -585,6 +590,8 @@ class _EmbeddedRuntimePanel extends ConsumerWidget {
   }
 }
 
+/// Says when the platform cannot give the node a VPN/TUN device, which is
+/// the exception: where it can, nothing is shown.
 class _VirtualNetworkSupportStatus extends StatelessWidget {
   const _VirtualNetworkSupportStatus({required this.support});
 
@@ -592,58 +599,31 @@ class _VirtualNetworkSupportStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final view = switch (support) {
-      AsyncData<EmbeddedVirtualNetworkSupport>(:final value) =>
-        _VirtualNetworkSupportView.fromSupport(value),
-      AsyncError<EmbeddedVirtualNetworkSupport>(:final error) =>
-        _VirtualNetworkSupportView(
-          title: 'Probe failed',
-          description: '$error',
+    final (String value, String description)? problem = switch (support) {
+      AsyncData<EmbeddedVirtualNetworkSupport>(:final value)
+          when !value.isSupported =>
+        (
+          'Unavailable',
+          'The node can join networks, but other apps on this device cannot '
+              'use them.',
         ),
-      _ => const _VirtualNetworkSupportView(
-        title: 'Checking platform support...',
-        description:
-            'The embedded node can run without native packet devices, but '
-            'joined virtual networks need VPN/TUN support to route OS traffic.',
+      AsyncError<EmbeddedVirtualNetworkSupport>() => (
+        'Could not check',
+        'Restart ManyTier to check again.',
       ),
+      _ => null,
     };
+    if (problem == null) return const SizedBox.shrink();
 
-    return MPropertyRow(
-      label: 'Native VPN/TUN',
-      value: Text(view.title),
-      description: view.description,
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: MPropertyRow(
+        label: 'VPN/TUN device',
+        value: Text(problem.$1),
+        description: problem.$2,
+      ),
     );
   }
-}
-
-class _VirtualNetworkSupportView {
-  const _VirtualNetworkSupportView({
-    required this.title,
-    required this.description,
-  });
-
-  factory _VirtualNetworkSupportView.fromSupport(
-    EmbeddedVirtualNetworkSupport support,
-  ) {
-    if (!support.isSupported) {
-      return _VirtualNetworkSupportView(
-        title: 'Unavailable',
-        description:
-            support.reason ?? 'Native virtual network devices are unavailable.',
-      );
-    }
-
-    final platform = support.platform;
-    return _VirtualNetworkSupportView(
-      title: platform == null ? 'Available' : 'Available on $platform',
-      description:
-          'When the node joins a network, it can route packets through '
-          'virtual network devices provided by the operating system.',
-    );
-  }
-
-  final String title;
-  final String description;
 }
 
 class _ManagedServiceSection extends ConsumerWidget {
@@ -677,9 +657,6 @@ class _ManagedServiceSection extends ConsumerWidget {
               variant: MAlertVariant.destructive,
               message: lifecycle.error!,
             ),
-          ] else ...<Widget>[
-            const SizedBox(height: 8),
-            Text('Started by this app session.', style: muted),
           ],
           const SizedBox(height: 16),
           MActionRow(
@@ -891,11 +868,11 @@ class _NetworkRow extends HookConsumerWidget {
     Future<void> leave() async {
       final confirmed = await showMConfirmDialog(
         context,
-        title: 'Leave network?',
-        content: Builder(
-          builder: (BuildContext ctx) =>
-              Text(network.id, style: MTheme.of(ctx).typography.code),
-        ),
+        title: 'Leave ${_named(network.name, network.id)}?',
+        message:
+            'This node stops using the network and gives up its address on '
+            'it. You can join again with the network ID.',
+        content: _ConfirmId(name: network.name, id: network.id),
         confirmLabel: 'Leave',
         confirmVariant: MButtonVariant.destructive,
       );
@@ -908,7 +885,12 @@ class _NetworkRow extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(daemonConnectionProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = _errorText(e);
+        if (context.mounted) {
+          error.value = _couldNot(
+            'leave ${_named(network.name, network.id)}',
+            e,
+          );
+        }
       } finally {
         if (context.mounted) leaving.value = false;
       }
@@ -974,21 +956,58 @@ class _NetworkRow extends HookConsumerWidget {
   }
 }
 
+/// How a confirmation's title names a network or member: its name in
+/// quotes, or its ID when it has no name.
+String _named(String name, String id) => name.isEmpty ? id : "'$name'";
+
+/// The ID under a confirmation whose title gives the name; nothing when the
+/// title already gives the ID.
+class _ConfirmId extends StatelessWidget {
+  const _ConfirmId({required this.name, required this.id});
+
+  final String name;
+  final String id;
+
+  @override
+  Widget build(BuildContext context) {
+    if (name.isEmpty) return const SizedBox.shrink();
+    return Text(id, style: MTheme.of(context).typography.code);
+  }
+}
+
 /// What to show for a failed request: the service's own words, without the
 /// exception type in front or the JSON around them.
-String _errorText(Object error) {
-  if (error is! ManyTierException) return '$error';
-  if (error is ApiError) {
-    try {
-      final Object? body = jsonDecode(error.message);
-      if (body is Map && body['message'] is String) {
-        return body['message'] as String;
+/// "Could not `what`." followed by what the service said, or what to try.
+String _couldNot(String what, Object error) {
+  final String detail = _errorDetail(error);
+  return detail.isEmpty ? 'Could not $what.' : 'Could not $what. $detail';
+}
+
+/// What the service said about a failed request, as a sentence, or what to
+/// try. Exception text never reaches the screen.
+String _errorDetail(Object error) {
+  switch (error) {
+    case ServiceUnreachable():
+      return 'Check that the service is running, then try again.';
+    case Unauthorized():
+      return 'The service refused the auth token.';
+    case ApiError(:final String message):
+      String text = message;
+      try {
+        final Object? body = jsonDecode(message);
+        if (body is Map && body['message'] is String) {
+          text = body['message'] as String;
+        }
+      } on FormatException {
+        // Not JSON: the body is the message.
       }
-    } on FormatException {
-      // Not JSON: the body is the message.
-    }
+      text = text.trim();
+      if (text.isEmpty || text == 'request failed') return '';
+      text = '${text[0].toUpperCase()}${text.substring(1)}';
+      return RegExp(r'[.!?]$').hasMatch(text) ? text : '$text.';
+    default:
+      return '';
   }
-  return error.message;
 }
 
 /// Whether listing controller networks failed because the node has no
@@ -1030,7 +1049,7 @@ class _JoinForm extends HookConsumerWidget {
         controller.value = '';
         networkId.value = '';
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = _errorText(e);
+        if (context.mounted) error.value = _couldNot('join the network', e);
       } finally {
         if (context.mounted) joining.value = false;
       }
@@ -1089,6 +1108,9 @@ class _PeersSection extends StatelessWidget {
         if (peers.isEmpty)
           const MEmptyState(
             title: 'No peers yet',
+            description:
+                'Peers show up once this node reaches a root or joins a '
+                'network.',
             alignment: MEmptyStateAlignment.start,
           )
         else
@@ -1174,7 +1196,7 @@ class _ControllerSection extends HookConsumerWidget {
           AsyncData<List<ControllerNetworkDetail>>(:final value) =>
             value.isEmpty
                 ? Text(
-                    'No controller networks.',
+                    'No controller networks yet.',
                     style: theme.typography.bodySmall.copyWith(
                       color: theme.colors.mutedForeground,
                     ),
@@ -1204,7 +1226,7 @@ class _ControllerSection extends HookConsumerWidget {
             ),
           AsyncError<List<ControllerNetworkDetail>>(:final error) => MAlert(
             variant: MAlertVariant.destructive,
-            message: _errorText(error),
+            message: _couldNot('load the controller networks', error),
           ),
           _ => const MLoadingState(
             message: 'Loading controller networks',
@@ -1256,7 +1278,12 @@ class _ControllerNetworkEntry extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = _errorText(e);
+        if (context.mounted) {
+          error.value = _couldNot(
+            'save ${_named(network.name, network.id)}',
+            e,
+          );
+        }
       } finally {
         if (context.mounted) editing.value = false;
       }
@@ -1265,11 +1292,11 @@ class _ControllerNetworkEntry extends HookConsumerWidget {
     Future<void> delete() async {
       final confirmed = await showMConfirmDialog(
         context,
-        title: 'Delete controller network?',
-        content: Builder(
-          builder: (BuildContext ctx) =>
-              Text(network.id, style: MTheme.of(ctx).typography.code),
-        ),
+        title: 'Delete ${_named(network.name, network.id)}?',
+        message:
+            'Its settings and members are removed and every member loses '
+            'access. This cannot be undone.',
+        content: _ConfirmId(name: network.name, id: network.id),
         confirmLabel: 'Delete',
         confirmVariant: MButtonVariant.destructive,
       );
@@ -1284,7 +1311,12 @@ class _ControllerNetworkEntry extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = _errorText(e);
+        if (context.mounted) {
+          error.value = _couldNot(
+            'delete ${_named(network.name, network.id)}',
+            e,
+          );
+        }
       } finally {
         if (context.mounted) deleting.value = false;
       }
@@ -1388,7 +1420,9 @@ class _ControllerNetworkEntry extends HookConsumerWidget {
                 if (detail.members.isEmpty) ...<Widget>[
                   const SizedBox(height: 8),
                   const MEmptyState(
-                    title: 'No members',
+                    title: 'No members yet',
+                    description:
+                        'A node that joins with the network ID shows up here.',
                     alignment: MEmptyStateAlignment.start,
                   ),
                 ] else
@@ -1678,7 +1712,14 @@ class _ControllerMemberRow extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = _errorText(e);
+        if (context.mounted) {
+          error.value = _couldNot(
+            member.authorized
+                ? 'deauthorize ${_named(member.name, member.id)}'
+                : 'authorize ${_named(member.name, member.id)}',
+            e,
+          );
+        }
       } finally {
         if (context.mounted) saving.value = false;
       }
@@ -1703,7 +1744,9 @@ class _ControllerMemberRow extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = _errorText(e);
+        if (context.mounted) {
+          error.value = _couldNot('save ${_named(member.name, member.id)}', e);
+        }
       } finally {
         if (context.mounted) saving.value = false;
       }
@@ -1712,11 +1755,11 @@ class _ControllerMemberRow extends HookConsumerWidget {
     Future<void> delete() async {
       final confirmed = await showMConfirmDialog(
         context,
-        title: 'Delete member?',
-        content: Builder(
-          builder: (BuildContext ctx) =>
-              Text(member.id, style: MTheme.of(ctx).typography.code),
-        ),
+        title: 'Delete ${_named(member.name, member.id)}?',
+        message:
+            'The member loses access and its addresses are freed. If the node '
+            'asks to join again, it comes back as a new request.',
+        content: _ConfirmId(name: member.name, id: member.id),
         confirmLabel: 'Delete',
         confirmVariant: MButtonVariant.destructive,
       );
@@ -1731,7 +1774,12 @@ class _ControllerMemberRow extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(controllerNetworksProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = _errorText(e);
+        if (context.mounted) {
+          error.value = _couldNot(
+            'delete ${_named(member.name, member.id)}',
+            e,
+          );
+        }
       } finally {
         if (context.mounted) saving.value = false;
       }
@@ -1934,7 +1982,7 @@ class _CreateControllerNetworkForm extends HookConsumerWidget {
         nameController.value = '';
         name.value = '';
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = _errorText(e);
+        if (context.mounted) error.value = _couldNot('create the network', e);
       } finally {
         if (context.mounted) creating.value = false;
       }
@@ -2117,7 +2165,7 @@ class _MoonsSection extends HookConsumerWidget {
                   ),
           AsyncError<List<Moon>>(:final error) => MAlert(
             variant: MAlertVariant.destructive,
-            message: _errorText(error),
+            message: _couldNot('load the moons', error),
           ),
           _ => const MLoadingState(
             message: 'Loading moons',
@@ -2145,14 +2193,11 @@ class _MoonRow extends HookConsumerWidget {
     Future<void> deorbit() async {
       final confirmed = await showMConfirmDialog(
         context,
-        title: 'Deorbit moon?',
+        title: 'Deorbit ${moon.id}?',
         message:
-            'This may affect connectivity if this moon provides your only '
-            'route to other members.',
-        content: Builder(
-          builder: (BuildContext ctx) =>
-              Text(moon.id, style: MTheme.of(ctx).typography.code),
-        ),
+            'This node stops using the moon as a root. If it is your only '
+            'route to other members, they become unreachable. You can orbit '
+            'it again with its ID.',
         confirmLabel: 'Deorbit',
         confirmVariant: MButtonVariant.destructive,
       );
@@ -2165,7 +2210,7 @@ class _MoonRow extends HookConsumerWidget {
         if (!context.mounted) return;
         await ref.read(moonsProvider.notifier).refresh();
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = _errorText(e);
+        if (context.mounted) error.value = _couldNot('deorbit ${moon.id}', e);
       } finally {
         if (context.mounted) deorbiting.value = false;
       }
@@ -2244,7 +2289,7 @@ class _OrbitMoonForm extends HookConsumerWidget {
         controller.value = '';
         moonId.value = '';
       } on ManyTierException catch (e) {
-        if (context.mounted) error.value = _errorText(e);
+        if (context.mounted) error.value = _couldNot('orbit the moon', e);
       } finally {
         if (context.mounted) orbiting.value = false;
       }

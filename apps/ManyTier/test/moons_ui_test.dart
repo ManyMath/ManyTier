@@ -52,7 +52,7 @@ void main() {
       await _useTallSurface(tester);
       await _settle(tester);
 
-      expect(find.text('Not orbiting any moons.'), findsOneWidget);
+      expect(find.textContaining('Not orbiting any moons.'), findsOneWidget);
     });
 
     testWidgets('lists orbited moons with their root count', (tester) async {
@@ -126,13 +126,13 @@ void main() {
 
       await tester.tap(find.widgetWithText(MButton, 'Deorbit'));
       await _settle(tester);
-      expect(find.text('Deorbit moon?'), findsOneWidget);
+      expect(find.text('Deorbit cccccccccccccccc?'), findsOneWidget);
 
       await tester.tap(find.widgetWithText(MButton, 'Deorbit').last);
       await _settle(tester);
 
       expect(client.deorbitCalls, 1);
-      expect(find.text('Not orbiting any moons.'), findsOneWidget);
+      expect(find.textContaining('Not orbiting any moons.'), findsOneWidget);
     });
 
     testWidgets('cancelling deorbit does not call the client', (tester) async {
@@ -154,6 +154,32 @@ void main() {
       expect(find.text('dddddddddddddddd'), findsOneWidget);
     });
 
+    testWidgets('says what failed and what to try, never the exception', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient()
+        ..nextActionError = const ServiceUnreachable(
+          'Connection refused (OS Error: 111)',
+        );
+      await tester.pumpWidget(_app(client));
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      await tester.enterText(_moonIdField, 'bbbbbbbbbbbbbbbb');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(MButton, 'Orbit'));
+      await _settle(tester);
+
+      expect(
+        find.text(
+          'Could not orbit the moon. Check that the service is running, '
+          'then try again.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Connection refused'), findsNothing);
+    });
+
     testWidgets('a failed deorbit shows an inline error, not a crash', (
       tester,
     ) async {
@@ -171,7 +197,10 @@ void main() {
       await tester.tap(find.widgetWithText(MButton, 'Deorbit').last);
       await _settle(tester);
 
-      expect(find.text('moon busy'), findsOneWidget);
+      expect(
+        find.text('Could not deorbit eeeeeeeeeeeeeeee. Moon busy.'),
+        findsOneWidget,
+      );
       expect(find.text('eeeeeeeeeeeeeeee'), findsOneWidget);
     });
   });

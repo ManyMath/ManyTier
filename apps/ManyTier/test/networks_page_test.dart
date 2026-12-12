@@ -193,7 +193,8 @@ void main() {
       await _useTallSurface(tester);
       await _settle(tester);
 
-      expect(find.text('Login service is not installed.'), findsOneWidget);
+      // The Install at login button says it is not installed.
+      expect(find.textContaining('not installed'), findsNothing);
       final install = find.widgetWithText(MButton, 'Install at login');
       expect(tester.widget<MButton>(install).onPressed, isNotNull);
 
@@ -333,12 +334,16 @@ void main() {
       await _settle(tester);
 
       expect(find.text('Embedded node'), findsOneWidget);
-      expect(find.text('Native VPN/TUN'), findsOneWidget);
+      // A missing VPN/TUN device is said in terms of what the user loses,
+      // not with the platform's reason.
+      expect(find.text('VPN/TUN device'), findsOneWidget);
       expect(find.text('Unavailable'), findsOneWidget);
       expect(
-        find.textContaining('Native virtual network devices'),
+        find.textContaining('other apps on this device cannot use them'),
         findsOneWidget,
       );
+      expect(find.textContaining('Native virtual network'), findsNothing);
+      expect(find.text('The embedded node is stopped.'), findsNothing);
       final start = find.widgetWithText(MButton, 'Start embedded node');
       expect(tester.widget<MButton>(start).onPressed, isNotNull);
 
@@ -364,7 +369,7 @@ void main() {
       expect(find.text('Stop embedded node'), findsNothing);
     });
 
-    testWidgets('shows native virtual network support when available', (
+    testWidgets('says nothing about VPN/TUN support when it is there', (
       tester,
     ) async {
       final embeddedStarter = FakeEmbeddedRuntimeStarter();
@@ -387,8 +392,9 @@ void main() {
       await _useTallSurface(tester);
       await _settle(tester);
 
-      expect(find.text('Native VPN/TUN'), findsOneWidget);
-      expect(find.text('Available'), findsOneWidget);
+      expect(find.text('Embedded node'), findsOneWidget);
+      expect(find.text('VPN/TUN device'), findsNothing);
+      expect(find.textContaining('Available'), findsNothing);
     });
   });
 
@@ -403,8 +409,8 @@ void main() {
       await tester.pumpWidget(_app(client));
       await _settle(tester);
 
-      expect(find.text('Service error'), findsOneWidget);
-      expect(find.text('internal error'), findsOneWidget);
+      expect(find.text('Could not load this node'), findsOneWidget);
+      expect(find.text('Internal error.'), findsOneWidget);
       expect(find.textContaining('ApiError'), findsNothing);
     });
 
@@ -435,7 +441,12 @@ void main() {
       await _useTallSurface(tester);
       await _settle(tester);
 
-      expect(find.text('database is locked'), findsOneWidget);
+      expect(
+        find.text(
+          'Could not load the controller networks. Database is locked.',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Create controller network'), findsOneWidget);
     });
   });
@@ -558,6 +569,11 @@ void main() {
 
       await tester.tap(find.widgetWithText(MButton, 'Leave'));
       await _settle(tester);
+      // The confirmation names the network, says what happens and gives
+      // its ID.
+      expect(find.text("Leave 'Earth'?"), findsOneWidget);
+      expect(find.textContaining('You can join again'), findsOneWidget);
+      expect(find.text('8056c2e21c000001'), findsNWidgets(2));
       await tester.tap(find.widgetWithText(MButton, 'Leave').last);
       await _settle(tester);
       expect(find.text('Leaving...'), findsOneWidget);
@@ -750,7 +766,7 @@ void main() {
       );
       await _useTallSurface(tester);
       await _settle(tester);
-      expect(find.text('No members'), findsOneWidget);
+      expect(find.text('No members yet'), findsOneWidget);
 
       // A node asks to join; the controller records it as pending.
       client.controllerMembers_['abcdef0123000001'] = <ControllerMember>[
@@ -942,11 +958,13 @@ void main() {
       await tester.ensureVisible(delete);
       await tester.tap(delete);
       await _settle(tester);
+      expect(find.text("Delete 'Lab'?"), findsOneWidget);
+      expect(find.textContaining('This cannot be undone.'), findsOneWidget);
       await tester.tap(find.widgetWithText(MButton, 'Delete').last);
       await _settle(tester);
 
       expect(find.text('Lab'), findsNothing);
-      expect(find.text('No controller networks.'), findsOneWidget);
+      expect(find.text('No controller networks yet.'), findsOneWidget);
     });
   });
 }
