@@ -653,6 +653,57 @@ void main() {
   });
 
   group('NetworksPage controller UI', () {
+    testWidgets('keeps destructive row actions quiet', (tester) async {
+      final client = FakeManyTierClient(
+        networks: <ManyTierNetwork>[
+          const ManyTierNetwork(
+            id: '8056c2e21c000001',
+            name: 'Earth',
+            status: 'OK',
+            assignedAddresses: <String>[],
+            mac: '',
+            mtu: 2800,
+          ),
+        ],
+        controllerNetworks: <ControllerNetwork>[_controllerNetwork()],
+        controllerMembers: <String, List<ControllerMember>>{
+          'abcdef0123000001': <ControllerMember>[_controllerMember()],
+        },
+        moons: <Moon>[
+          const Moon(id: 'aaaaaaaaaaaaaaaa', timestamp: 0, roots: <MoonRoot>[]),
+        ],
+      );
+
+      await tester.pumpWidget(_app(client));
+      await _useTallSurface(tester);
+      await _settle(tester);
+
+      MButtonVariant variantOf(Finder button) =>
+          tester.widget<MButton>(button).variant;
+      final leave = find.widgetWithText(MButton, 'Leave');
+      final deletes = find.widgetWithText(MButton, 'Delete');
+      expect(variantOf(leave), MButtonVariant.destructiveOutline);
+      expect(deletes, findsNWidgets(2)); // the network's and the member's
+      for (final Element button in deletes.evaluate()) {
+        expect(
+          (button.widget as MButton).variant,
+          MButtonVariant.destructiveOutline,
+        );
+      }
+      expect(
+        variantOf(find.widgetWithText(MButton, 'Deorbit')),
+        MButtonVariant.destructiveOutline,
+      );
+
+      // Only the confirming button of a confirmation is filled.
+      await tester.tap(leave);
+      await _settle(tester);
+      expect(
+        variantOf(find.widgetWithText(MButton, 'Leave').last),
+        MButtonVariant.destructive,
+      );
+    });
+
     testWidgets('lists controller networks and members', (tester) async {
       final client = FakeManyTierClient(
         controllerNetworks: <ControllerNetwork>[_controllerNetwork()],
@@ -675,6 +726,8 @@ void main() {
       expect(find.text('Pending'), findsOneWidget);
       expect(find.text('Private'), findsNothing);
       expect(find.text('10.147.17.20'), findsOneWidget);
+      // A network is a row like the joined ones, not a bordered card.
+      expect(find.byType(MCard), findsNothing);
     });
 
     testWidgets('shows a node asking to join without a manual refresh', (

@@ -216,7 +216,7 @@ class _NotRunningView extends HookConsumerWidget {
               ),
             if (canRegisterService && registration.installed)
               MButton(
-                variant: MButtonVariant.destructive,
+                variant: MButtonVariant.destructiveOutline,
                 onPressed: registration.busy
                     ? null
                     : () async {
@@ -567,7 +567,7 @@ class _EmbeddedRuntimePanel extends ConsumerWidget {
               )
             else
               MButton(
-                variant: MButtonVariant.destructive,
+                variant: MButtonVariant.destructiveOutline,
                 size: MButtonSize.sm,
                 onPressed: lifecycle.canStop
                     ? () => ref
@@ -685,7 +685,7 @@ class _ManagedServiceSection extends ConsumerWidget {
           MActionRow(
             children: <Widget>[
               MButton(
-                variant: MButtonVariant.destructive,
+                variant: MButtonVariant.destructiveOutline,
                 size: MButtonSize.sm,
                 onPressed: lifecycle.canStop
                     ? () async {
@@ -775,7 +775,7 @@ class _LoginServiceSection extends HookConsumerWidget {
           MActionRow(
             children: <Widget>[
               MButton(
-                variant: MButtonVariant.destructive,
+                variant: MButtonVariant.destructiveOutline,
                 size: MButtonSize.sm,
                 onPressed: registration.busy
                     ? null
@@ -961,7 +961,7 @@ class _NetworkRow extends HookConsumerWidget {
             mainAxisAlignment: MainAxisAlignment.end,
             children: <Widget>[
               MButton(
-                variant: MButtonVariant.destructive,
+                variant: MButtonVariant.destructiveOutline,
                 size: MButtonSize.sm,
                 onPressed: leaving.value ? null : leave,
                 child: Text(leaving.value ? 'Leaving...' : 'Leave'),
@@ -1182,13 +1182,12 @@ class _ControllerSection extends HookConsumerWidget {
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      for (final ControllerNetworkDetail detail
-                          in value) ...<Widget>[
-                        _ControllerNetworkCard(
-                          key: ValueKey<String>(detail.network.id),
-                          detail: detail,
+                      for (int i = 0; i < value.length; i++) ...<Widget>[
+                        if (i > 0) const MDivider(),
+                        _ControllerNetworkEntry(
+                          key: ValueKey<String>(value[i].network.id),
+                          detail: value[i],
                         ),
-                        const SizedBox(height: 12),
                       ],
                     ],
                   ),
@@ -1222,8 +1221,10 @@ class _ControllerSection extends HookConsumerWidget {
   }
 }
 
-class _ControllerNetworkCard extends HookConsumerWidget {
-  const _ControllerNetworkCard({super.key, required this.detail});
+/// A network this node controls, with its members below it, laid out like
+/// the joined networks' rows.
+class _ControllerNetworkEntry extends HookConsumerWidget {
+  const _ControllerNetworkEntry({super.key, required this.detail});
 
   final ControllerNetworkDetail detail;
 
@@ -1293,105 +1294,116 @@ class _ControllerNetworkCard extends HookConsumerWidget {
       color: theme.colors.mutedForeground,
     );
 
-    return MCard(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(
-                  // A network without a name is known by its ID.
-                  child: Text(
-                    hasName ? network.name : network.id,
-                    style: hasName
-                        ? theme.typography.body
-                        : theme.typography.code,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                // A network without a name is known by its ID.
+                child: Text(
+                  hasName ? network.name : network.id,
+                  style: hasName
+                      ? theme.typography.body
+                      : theme.typography.code,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                // Private is the normal state; a network anyone can join
-                // is the one to point out.
-                if (!network.private)
-                  const MBadge(
-                    variant: MBadgeVariant.outline,
-                    child: Text('Public'),
-                  ),
-              ],
-            ),
-            if (hasName) ...<Widget>[
-              const SizedBox(height: 8),
-              Text(network.id, style: theme.typography.code),
+              ),
+              // Private is the normal state; a network anyone can join
+              // is the one to point out.
+              if (!network.private)
+                const MBadge(
+                  variant: MBadgeVariant.outline,
+                  child: Text('Public'),
+                ),
             ],
+          ),
+          if (hasName) ...<Widget>[
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 12,
-              runSpacing: 4,
-              children: <Widget>[
-                Text('MTU ${network.mtu}', style: muted),
-                Text('Multicast ${network.multicastLimit}', style: muted),
-                Text(
-                  '${detail.members.length} member${detail.members.length == 1 ? '' : 's'}',
-                  style: muted,
-                ),
-              ],
-            ),
-            if (network.ipAssignmentPools.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 8),
+            Text(network.id, style: theme.typography.code),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            children: <Widget>[
+              Text('MTU ${network.mtu}', style: muted),
+              Text('Multicast ${network.multicastLimit}', style: muted),
               Text(
-                network.ipAssignmentPools.map(_formatPool).join('  '),
+                '${detail.members.length} member${detail.members.length == 1 ? '' : 's'}',
                 style: muted,
               ),
             ],
-            if (network.routes.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 4),
-              Text(network.routes.map(_formatRoute).join('  '), style: muted),
+          ),
+          if (network.ipAssignmentPools.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            Text(
+              network.ipAssignmentPools.map(_formatPool).join('  '),
+              style: muted,
+            ),
+          ],
+          if (network.routes.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 4),
+            Text(network.routes.map(_formatRoute).join('  '), style: muted),
+          ],
+          if (error.value != null) ...<Widget>[
+            const SizedBox(height: 8),
+            MAlert(variant: MAlertVariant.destructive, message: error.value!),
+          ],
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: <Widget>[
+              MButton(
+                variant: MButtonVariant.outline,
+                size: MButtonSize.sm,
+                onPressed: editing.value ? null : edit,
+                child: Text(editing.value ? 'Saving...' : 'Edit'),
+              ),
+              const SizedBox(width: 8),
+              MButton(
+                variant: MButtonVariant.destructiveOutline,
+                size: MButtonSize.sm,
+                onPressed: deleting.value ? null : delete,
+                child: Text(deleting.value ? 'Deleting...' : 'Delete'),
+              ),
             ],
-            if (error.value != null) ...<Widget>[
-              const SizedBox(height: 8),
-              MAlert(variant: MAlertVariant.destructive, message: error.value!),
-            ],
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+          ),
+          const SizedBox(height: 12),
+          // The members belong to the network above, so they sit indented
+          // under it.
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                MButton(
-                  variant: MButtonVariant.outline,
-                  size: MButtonSize.sm,
-                  onPressed: editing.value ? null : edit,
-                  child: Text(editing.value ? 'Saving...' : 'Edit'),
+                Text(
+                  'Members',
+                  style: theme.typography.bodySmall.copyWith(
+                    color: theme.colors.mutedForeground,
+                  ),
                 ),
-                const SizedBox(width: 8),
-                MButton(
-                  variant: MButtonVariant.destructive,
-                  size: MButtonSize.sm,
-                  onPressed: deleting.value ? null : delete,
-                  child: Text(deleting.value ? 'Deleting...' : 'Delete'),
-                ),
+                if (detail.members.isEmpty) ...<Widget>[
+                  const SizedBox(height: 8),
+                  const MEmptyState(
+                    title: 'No members',
+                    alignment: MEmptyStateAlignment.start,
+                  ),
+                ] else
+                  for (int i = 0; i < detail.members.length; i++) ...<Widget>[
+                    if (i > 0) const MDivider(),
+                    _ControllerMemberRow(
+                      key: ValueKey<String>(detail.members[i].id),
+                      network: network,
+                      member: detail.members[i],
+                    ),
+                  ],
               ],
             ),
-            const SizedBox(height: 16),
-            const MDivider(),
-            const SizedBox(height: 8),
-            Text('Members', style: theme.typography.body),
-            if (detail.members.isEmpty) ...<Widget>[
-              const SizedBox(height: 8),
-              const MEmptyState(
-                title: 'No members',
-                alignment: MEmptyStateAlignment.start,
-              ),
-            ] else
-              for (int i = 0; i < detail.members.length; i++) ...<Widget>[
-                if (i > 0) const MDivider(),
-                _ControllerMemberRow(
-                  key: ValueKey<String>(detail.members[i].id),
-                  network: network,
-                  member: detail.members[i],
-                ),
-              ],
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1496,8 +1508,6 @@ class _EditControllerNetworkDialog extends HookWidget {
               error: parsedPools == null,
               minLines: 2,
               maxLines: 4,
-              // One entry per line: Enter starts a new line.
-              keyboardType: TextInputType.multiline,
               onChanged: (value) => pools.value = value,
             ),
           ),
@@ -1520,8 +1530,6 @@ class _EditControllerNetworkDialog extends HookWidget {
               error: parsedRoutes == null,
               minLines: 2,
               maxLines: 4,
-              // One entry per line: Enter starts a new line.
-              keyboardType: TextInputType.multiline,
               onChanged: (value) => routes.value = value,
             ),
           ),
@@ -1792,7 +1800,7 @@ class _ControllerMemberRow extends HookConsumerWidget {
                 child: Text(member.authorized ? 'Deauthorize' : 'Authorize'),
               ),
               MButton(
-                variant: MButtonVariant.destructive,
+                variant: MButtonVariant.destructiveOutline,
                 size: MButtonSize.sm,
                 onPressed: saving.value ? null : delete,
                 child: const Text('Delete'),
@@ -1862,8 +1870,6 @@ class _EditMemberDialog extends HookWidget {
               error: !ipsValid,
               minLines: 3,
               maxLines: 5,
-              // One entry per line: Enter starts a new line.
-              keyboardType: TextInputType.multiline,
               onChanged: (next) => value.value = next,
             ),
           ),
@@ -2183,7 +2189,7 @@ class _MoonRow extends HookConsumerWidget {
               ),
               const SizedBox(width: 12),
               MButton(
-                variant: MButtonVariant.destructive,
+                variant: MButtonVariant.destructiveOutline,
                 size: MButtonSize.sm,
                 onPressed: deorbiting.value ? null : deorbit,
                 child: Text(deorbiting.value ? 'Deorbiting...' : 'Deorbit'),

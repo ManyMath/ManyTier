@@ -75,7 +75,7 @@ class _ConnectionRow extends HookConsumerWidget {
       semanticLabel: 'Switch to ${connection.label}',
       trailing: connections.length > 1
           ? MButton(
-              variant: MButtonVariant.ghost,
+              variant: MButtonVariant.destructiveGhost,
               size: MButtonSize.sm,
               semanticLabel: 'Forget ${connection.label}',
               onPressed: () async {
