@@ -94,8 +94,58 @@ class _CenteredState extends StatelessWidget {
   }
 }
 
-class _NotRunningView extends HookConsumerWidget {
+/// Not running, as seen by a web console whose server talks to the service:
+/// the operator fixes it on that server's host, not in this browser.
+class _ConsoleServerNotReachingView extends ConsumerWidget {
+  const _ConsoleServerNotReachingView();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = MTheme.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text('Service not reachable', style: theme.typography.headlineSmall),
+        const SizedBox(height: 12),
+        Text(
+          "The console's server could not reach the ManyTier service. On the "
+          'server, check that manytier service is running and that the '
+          'server forwards to its API port.',
+          style: theme.typography.bodySmall.copyWith(
+            color: theme.colors.mutedForeground,
+          ),
+        ),
+        const SizedBox(height: 24),
+        MActionRow(
+          children: <Widget>[
+            MButton(
+              variant: MButtonVariant.outline,
+              onPressed: () =>
+                  ref.read(daemonConnectionProvider.notifier).refresh(),
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _NotRunningView extends ConsumerWidget {
   const _NotRunningView();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(throughConsoleServerProvider)) {
+      return const _ConsoleServerNotReachingView();
+    }
+    return const _ServiceNotRunningView();
+  }
+}
+
+class _ServiceNotRunningView extends HookConsumerWidget {
+  const _ServiceNotRunningView();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -260,8 +310,47 @@ class _NotRunningView extends HookConsumerWidget {
   }
 }
 
-class _UnauthorizedView extends HookConsumerWidget {
+class _UnauthorizedView extends ConsumerWidget {
   const _UnauthorizedView();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(throughConsoleServerProvider)) {
+      return const _ConsoleServerUnauthorizedView();
+    }
+    return const _TokenRejectedView();
+  }
+}
+
+/// The service refused the token a web console's server adds. That server
+/// sends its own token in place of any typed here, so there is no field.
+class _ConsoleServerUnauthorizedView extends StatelessWidget {
+  const _ConsoleServerUnauthorizedView();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = MTheme.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text('Unauthorized', style: theme.typography.headlineSmall),
+        const SizedBox(height: 12),
+        Text(
+          "The ManyTier service refused the token the console's server "
+          'sends. On the server, check that it reads authtoken.secret from '
+          "the service's data directory.",
+          style: theme.typography.bodySmall.copyWith(
+            color: theme.colors.mutedForeground,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TokenRejectedView extends HookConsumerWidget {
+  const _TokenRejectedView();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

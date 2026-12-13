@@ -197,6 +197,27 @@ void main() {
     });
 
     test(
+      'a gateway error from a server in front counts as not running',
+      () async {
+        final client = FakeManyTierClient(
+          statusError: const ApiError(502, 'service unreachable'),
+        );
+        final poller = DaemonPoller(
+          client,
+          binding: binding,
+          pollInterval: const Duration(hours: 1),
+        );
+        addTearDown(poller.dispose);
+        await Future<void>.delayed(Duration.zero);
+        expect(poller.state.requireValue, isA<DaemonNotRunning>());
+
+        client.statusError = const ApiError(500, 'internal error');
+        await poller.refresh();
+        expect(poller.state.hasError, isTrue);
+      },
+    );
+
+    test(
       'pauses periodic polling while hidden and resumes with a refresh',
       () async {
         final client = FakeManyTierClient();

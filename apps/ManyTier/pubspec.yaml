@@ -75,3 +75,12 @@ dev_dependencies:
 
 flutter:
   uses-material-design: false
+  assets:
+    - fonts/roboto/LICENSE.txt
+  fonts:
+    # Flutter web downloads a family named "Roboto" from fonts.gstatic.com
+    # unless the app declares it. Bundled so the console makes no outside
+    # request.
+    - family: Roboto
+      fonts:
+        - asset: fonts/roboto/Roboto-Regular.ttf

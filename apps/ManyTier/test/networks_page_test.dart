@@ -508,6 +508,75 @@ void main() {
     });
   });
 
+  group('NetworksPage behind the console server', () {
+    // The page is served from the address the connection points at, as by
+    // serve_console.js, which adds the token on its side.
+    final List<Override> throughServer = <Override>[
+      pageOriginProvider.overrideWithValue(Uri.parse('http://127.0.0.1:9993/')),
+      manyTierServiceStarterProvider.overrideWithValue(FakeServiceStarter()),
+    ];
+
+    testWidgets('says the server could not reach the service', (tester) async {
+      // What serve_console.js answers when the service is down.
+      final client = FakeManyTierClient(
+        statusError: const ApiError(502, 'service unreachable'),
+      );
+
+      await tester.pumpWidget(_app(client, overrides: throughServer));
+      await _settle(tester);
+
+      expect(find.text('Service not reachable'), findsOneWidget);
+      expect(
+        find.textContaining("The console's server could not reach"),
+        findsOneWidget,
+      );
+      expect(find.textContaining('127.0.0.1:9993'), findsNothing);
+      expect(find.textContaining('--api-port'), findsNothing);
+      expect(find.widgetWithText(MButton, 'Start service'), findsNothing);
+      expect(find.widgetWithText(MButton, 'Retry'), findsOneWidget);
+    });
+
+    testWidgets('does not ask for a token the server would replace', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient(statusError: const Unauthorized());
+
+      await tester.pumpWidget(_app(client, overrides: throughServer));
+      await _settle(tester);
+
+      expect(
+        find.textContaining("refused the token the console's server sends"),
+        findsOneWidget,
+      );
+      expect(find.text('Auth token'), findsNothing);
+      expect(find.widgetWithText(MButton, 'Use token'), findsNothing);
+    });
+
+    testWidgets('a console talking to the service directly keeps its copy', (
+      tester,
+    ) async {
+      final client = FakeManyTierClient(statusError: const Unauthorized());
+
+      await tester.pumpWidget(
+        _app(
+          client,
+          overrides: <Override>[
+            pageOriginProvider.overrideWithValue(
+              Uri.parse('http://127.0.0.1:8080/'),
+            ),
+          ],
+        ),
+      );
+      await _settle(tester);
+
+      expect(
+        find.textContaining('The service at 127.0.0.1:9993 rejected'),
+        findsOneWidget,
+      );
+      expect(find.text('Auth token'), findsOneWidget);
+    });
+  });
+
   group('NetworksPage errors', () {
     testWidgets('shows what the service said, not the exception', (
       tester,

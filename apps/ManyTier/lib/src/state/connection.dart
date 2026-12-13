@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -260,6 +261,24 @@ bool _usesDiscoveredToken(SavedConnection settings) {
   return (manual == null || manual.isEmpty) && isLoopbackHost(settings.host);
 }
 
+/// The page's own address in a browser, null in the native app.
+final pageOriginProvider = Provider<Uri?>((ref) => kIsWeb ? Uri.base : null);
+
+/// Whether the console reaches the service through the server that served
+/// the page.
+///
+/// A browser can only call the service from the same origin (it answers no
+/// CORS preflight), and the service does not serve the console itself, so a
+/// connection to the page's own host and port goes through that server, which
+/// adds the token on its side (serve_console.js, or the hosted console).
+final throughConsoleServerProvider = Provider<bool>((ref) {
+  final Uri? page = ref.watch(pageOriginProvider);
+  if (page == null) return false;
+  final SavedConnection settings = ref.watch(connectionSettingsProvider);
+  return settings.host.toLowerCase() == page.host.toLowerCase() &&
+      settings.port == page.port;
+});
+
 /// The client used by both the poller and one-shot actions (join/leave).
 final manyTierClientProvider = Provider<ManyTierClient>((ref) {
   final SavedConnection settings = ref.watch(connectionSettingsProvider);
@@ -389,7 +408,11 @@ class DaemonPoller extends StateNotifier<AsyncValue<DaemonConnection>>
       _onUnauthorized?.call();
     } on ManyTierException catch (e, st) {
       if (!mounted) return;
-      state = AsyncValue.error(e, st);
+      // A server in front of the service (the web console's) answers for it
+      // when it cannot reach it.
+      state = e is ApiError && _isGatewayError(e.status)
+          ? const AsyncValue.data(DaemonNotRunning())
+          : AsyncValue.error(e, st);
     } finally {
       _refreshing = false;
     }
@@ -402,6 +425,10 @@ class DaemonPoller extends StateNotifier<AsyncValue<DaemonConnection>>
     super.dispose();
   }
 }
+
+/// Bad gateway, service unavailable and gateway timeout.
+bool _isGatewayError(int status) =>
+    status == 502 || status == 503 || status == 504;
 
 // This gate survives poller replacement after token rediscovery. A daemon
 // repeatedly returning401 must not create an immediate discovery/poll loop.
