@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.manytier" "\0"
-            VALUE "FileDescription", "manytier_app" "\0"
+            VALUE "CompanyName", "ManyMath LLC" "\0"
+            VALUE "FileDescription", "ManyTier" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "manytier_app" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.manytier. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 ManyMath LLC. All rights reserved." "\0"
             VALUE "OriginalFilename", "manytier_app.exe" "\0"
-            VALUE "ProductName", "manytier_app" "\0"
+            VALUE "ProductName", "ManyTier" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

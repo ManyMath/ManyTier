@@ -11,4 +11,4 @@ PRODUCT_NAME = manytier_app
 PRODUCT_BUNDLE_IDENTIFIER = com.manytier.manytierApp
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.manytier. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 ManyMath LLC. All rights reserved.
