@@ -29,6 +29,8 @@ use zerotier_protocol::verbs::network_config::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ControllerError {
     NetworkNotFound,
+    /// The ID chosen for a new network belongs to an existing one.
+    NetworkExists,
     MemberNotAuthorized,
     NoAvailableIp,
     StorageError(String),
@@ -38,6 +40,7 @@ impl core::fmt::Display for ControllerError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             ControllerError::NetworkNotFound => f.write_str("network not found"),
+            ControllerError::NetworkExists => f.write_str("network already exists"),
             ControllerError::MemberNotAuthorized => f.write_str("member not authorized"),
             ControllerError::NoAvailableIp => f.write_str("no available IP in pool"),
             ControllerError::StorageError(error) => write!(f, "storage error: {error}"),
@@ -72,6 +75,9 @@ impl<S: ControllerStorage> Controller<S> {
     ///
     /// Network ID is constructed as `(controller_address << 24) | random_24_bits`.
     /// The `random_24_bits` parameter is caller-provided for no_std compatibility.
+    /// If those bits name a network that already exists, this returns
+    /// [`ControllerError::NetworkExists`] and leaves it alone; the caller
+    /// picks new bits and tries again.
     pub async fn create_network(
         &self,
         random_24_bits: u32,
@@ -79,6 +85,16 @@ impl<S: ControllerStorage> Controller<S> {
     ) -> Result<u64, ControllerError> {
         let addr_u64 = zt_address_to_u64(&self.address);
         let network_id = (addr_u64 << 24) | (random_24_bits as u64 & 0x00FFFFFF);
+
+        if self
+            .storage
+            .get_network(network_id)
+            .await
+            .map_err(|e| ControllerError::StorageError(alloc::format!("{}", e)))?
+            .is_some()
+        {
+            return Err(ControllerError::NetworkExists);
+        }
 
         let network = NetworkRecord {
             id: network_id,
@@ -749,6 +765,26 @@ mod tests {
         // Lower 24 bits should be the random value
         let lower = network_id & 0x00FFFFFF;
         assert_eq!(lower, 0x123456);
+    }
+
+    #[tokio::test]
+    async fn engine_create_network_leaves_an_existing_network_alone() {
+        let storage = InMemoryStorage::new();
+        let ctrl = Controller::new(test_address(), test_signing_key(), storage);
+
+        let nid = ctrl.create_network(0x123456, 1000).await.unwrap();
+        let mut network = ctrl.storage.get_network(nid).await.unwrap().unwrap();
+        network.name = String::from("home");
+        ctrl.storage.update_network(&network).await.unwrap();
+
+        assert_eq!(
+            ctrl.create_network(0x123456, 2000).await,
+            Err(ControllerError::NetworkExists)
+        );
+        let kept = ctrl.storage.get_network(nid).await.unwrap().unwrap();
+        assert_eq!(kept.name, "home");
+        assert_eq!(kept.creation_time, 1000);
+        assert_eq!(ctrl.storage.list_networks().await.unwrap(), vec![nid]);
     }
 
     #[tokio::test]

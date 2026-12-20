@@ -18,6 +18,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::{Json, Router};
 
+use zerotier_node::controller::engine::ControllerError;
 use zerotier_node::controller::storage::ControllerStorage;
 use zerotier_node::controller::types::{IpPool, ManagedRoute};
 
@@ -54,6 +55,9 @@ fn error_response(status: StatusCode, message: &str) -> ApiError {
 }
 
 /// The detail (often a SQLite message) is logged, not sent to the client.
+/// How many random IDs a create request tries before giving up.
+const NEW_NETWORK_ID_ATTEMPTS: usize = 64;
+
 fn internal_error(error: impl std::fmt::Display) -> ApiError {
     tracing::warn!(error = %error, "controller API request failed");
     error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
@@ -222,18 +226,33 @@ async fn update_network(
                 "a new network ID must start with this controller's address",
             ));
         }
-        let mut random_bytes = [0u8; 4];
-        getrandom::getrandom(&mut random_bytes).map_err(internal_error)?;
-        let random_24 = u32::from_be_bytes(random_bytes) & 0x00FFFFFF;
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
 
-        let network_id = ctrl
-            .create_network(random_24, now_ms)
-            .await
-            .map_err(internal_error)?;
+        // The low 24 bits are random; draw again if they name a network
+        // this controller already has, rather than replace it.
+        let mut created = None;
+        for _ in 0..NEW_NETWORK_ID_ATTEMPTS {
+            let mut random_bytes = [0u8; 4];
+            getrandom::getrandom(&mut random_bytes).map_err(internal_error)?;
+            let random_24 = u32::from_be_bytes(random_bytes) & 0x00FFFFFF;
+            match ctrl.create_network(random_24, now_ms).await {
+                Ok(id) => {
+                    created = Some(id);
+                    break;
+                }
+                Err(ControllerError::NetworkExists) => continue,
+                Err(error) => return Err(internal_error(error)),
+            }
+        }
+        let network_id = created.ok_or_else(|| {
+            error_response(
+                StatusCode::CONFLICT,
+                "could not find a free network ID; try again",
+            )
+        })?;
 
         // Apply any fields from the request body
         if body.name.is_some()
