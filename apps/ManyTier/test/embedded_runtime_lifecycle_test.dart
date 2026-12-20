@@ -10,6 +10,48 @@ import 'fakes/fake_embedded_runtime_starter.dart';
 import 'fakes/fake_embedded_virtual_network.dart';
 
 void main() {
+  test('a missing native library is reported without its paths', () async {
+    final starter = NativeEmbeddedRuntimeStarter(
+      defaultDataDir: '/tmp/manytier-test',
+      startRuntime: (_) async => throw const EmbeddedNodeException(
+        'Failed to load zerotier-ffi native library.\n'
+        'Attempted paths:\n- libzerotier_ffi.so',
+      ),
+    );
+    if (!starter.isSupported) return;
+
+    await expectLater(
+      starter.start(const EmbeddedNodeRuntimeConfig(dataDir: '/tmp/x')),
+      throwsA(
+        isA<EmbeddedRuntimeUnavailable>().having(
+          (e) => e.message,
+          'message',
+          'This copy of ManyTier cannot run the embedded node.',
+        ),
+      ),
+    );
+  });
+
+  test('other start errors keep their message', () async {
+    final starter = NativeEmbeddedRuntimeStarter(
+      defaultDataDir: '/tmp/manytier-test',
+      startRuntime: (_) async =>
+          throw const EmbeddedNodeException('invalid identity'),
+    );
+    if (!starter.isSupported) return;
+
+    await expectLater(
+      starter.start(const EmbeddedNodeRuntimeConfig(dataDir: '/tmp/x')),
+      throwsA(
+        isA<EmbeddedNodeException>().having(
+          (e) => e.message,
+          'message',
+          'invalid identity',
+        ),
+      ),
+    );
+  });
+
   test('starts with default config and stops the runtime', () async {
     final starter = FakeEmbeddedRuntimeStarter();
     final container = ProviderContainer(

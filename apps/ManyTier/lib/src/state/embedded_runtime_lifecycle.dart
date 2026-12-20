@@ -2,8 +2,8 @@
 library;
 
 import 'dart:async';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:zerotier/embedded.dart';
 import 'package:zerotier/virtual_network.dart';
@@ -90,7 +90,18 @@ class NativeEmbeddedRuntimeStarter implements EmbeddedRuntimeStarter {
         unsupportedReason ?? 'Embedded node runtime is unavailable.',
       );
     }
-    final runtime = await _startRuntime(config);
+    final EmbeddedNodeRuntime runtime;
+    try {
+      runtime = await _startRuntime(config);
+    } on EmbeddedNodeException catch (e) {
+      // A missing native library is a packaging fault. Its message lists
+      // library paths, which belong in the log, not on screen.
+      if (!e.message.startsWith('Failed to load')) rethrow;
+      debugPrint(e.message);
+      throw const EmbeddedRuntimeUnavailable(
+        'This copy of ManyTier cannot run the embedded node.',
+      );
+    }
     return StartedEmbeddedRuntime.fromRuntime(runtime);
   }
 }
