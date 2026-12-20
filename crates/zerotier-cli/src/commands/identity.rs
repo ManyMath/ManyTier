@@ -4,6 +4,22 @@ use zerotier_crypto::identity::Identity;
 
 /// Generate a new identity and write to identity.secret / identity.public.
 pub fn generate() -> anyhow::Result<()> {
+    let identity = generate_in(std::path::Path::new("."))?;
+    println!("{}", identity.address.to_hex());
+    Ok(())
+}
+
+/// Writes a new identity into `dir`. An identity already there is a node's
+/// only copy of its address, so this refuses to replace one.
+fn generate_in(dir: &std::path::Path) -> anyhow::Result<Identity> {
+    for name in ["identity.secret", "identity.public"] {
+        if std::fs::symlink_metadata(dir.join(name)).is_ok() {
+            anyhow::bail!(
+                "{name} already exists here. Move it away first, or run this in another folder."
+            );
+        }
+    }
+
     let mut rng = GetrandomRng;
     let identity = Identity::generate(&mut rng)
         .map_err(|e| anyhow::anyhow!("identity generation failed: {:?}", e))?;
@@ -12,17 +28,13 @@ pub fn generate() -> anyhow::Result<()> {
     let secret_str = identity
         .to_secret_string()
         .ok_or_else(|| anyhow::anyhow!("generated identity has no secret key"))?;
-    write_private(
-        std::path::Path::new("identity.secret"),
-        secret_str.as_bytes(),
-    )?;
+    write_private(&dir.join("identity.secret"), secret_str.as_bytes())?;
 
     // Write public identity
     let public_str = identity.to_public_string();
-    std::fs::write("identity.public", &public_str)?;
+    std::fs::write(dir.join("identity.public"), &public_str)?;
 
-    println!("{}", identity.address.to_hex());
-    Ok(())
+    Ok(identity)
 }
 
 /// Replace the identity atomically with a new owner-only inode. Tightening an
@@ -109,6 +121,38 @@ impl rand_core::RngCore for GetrandomRng {
 }
 
 impl rand_core::CryptoRng for GetrandomRng {}
+
+#[cfg(test)]
+mod generate_tests {
+    use super::generate_in;
+    use std::fs;
+
+    #[test]
+    fn writes_a_new_identity_into_an_empty_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = generate_in(dir.path()).unwrap();
+        let public = fs::read_to_string(dir.path().join("identity.public")).unwrap();
+        assert!(public.starts_with(&identity.address.to_hex()));
+        assert!(dir.path().join("identity.secret").is_file());
+    }
+
+    #[test]
+    fn refuses_to_replace_an_existing_identity() {
+        for existing in ["identity.secret", "identity.public"] {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join(existing), b"keep me").unwrap();
+            let error = generate_in(dir.path()).unwrap_err().to_string();
+            assert!(error.contains(existing), "{error}");
+            assert_eq!(fs::read(dir.path().join(existing)).unwrap(), b"keep me");
+            let other = if existing == "identity.secret" {
+                "identity.public"
+            } else {
+                "identity.secret"
+            };
+            assert!(!dir.path().join(other).exists());
+        }
+    }
+}
 
 #[cfg(all(test, unix))]
 mod tests {
