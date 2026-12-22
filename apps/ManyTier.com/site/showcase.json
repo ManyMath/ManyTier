@@ -1,0 +1,37 @@
+{
+  "product": "ManyTier",
+  "hero": {
+    "desktop": {
+      "shot": "desktop",
+      "alt": "The ManyTier desktop app showing a node's dashboard: three joined networks with their IDs and addresses, the node's address and version, four peers with their role and latency, and the controller network home with its address pool and route"
+    },
+    "phone": {
+      "shot": "phone",
+      "alt": "The ManyTier console on a phone showing the controller network home: its address pool and route, members laptop, phone and desktop with their addresses, and an unnamed node waiting to be authorized"
+    }
+  },
+  "platforms": [
+    {
+      "platform": "web",
+      "shot": "web",
+      "url": "manytier.manymath.com",
+      "title": "In the browser",
+      "caption": "Set a network's address pools and routes.",
+      "alt": "The ManyTier console in a browser with the Edit controller network dialog open for home: name, MTU, multicast limit, address pool, route, and switches for a private network and broadcast"
+    },
+    {
+      "platform": "desktop",
+      "shot": "desktop-2",
+      "title": "Desktop app",
+      "caption": "Authorize members and give them fixed addresses.",
+      "alt": "The ManyTier desktop app scrolled to the controller network home: its address pool and route, members desktop, laptop and phone with their fixed addresses, and an unnamed node waiting to be authorized, beside the form to join a network"
+    },
+    {
+      "platform": "phone",
+      "shot": "phone-2",
+      "title": "Phone",
+      "caption": "See the networks a node has joined.",
+      "alt": "The ManyTier console on a phone listing the joined networks friends, backups and lab with their network IDs and addresses, above the form to join a network"
+    }
+  ]
+}

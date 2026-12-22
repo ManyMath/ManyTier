@@ -1,0 +1,53 @@
+{
+  "repo": "https://github.com/ManyMath/ManyTier",
+  "libraries": [
+    {
+      "name": "zerotier",
+      "kind": "dart",
+      "url": "https://pub.dev/packages/zerotier",
+      "summary": "Talk to a ZeroTier or ManyTier service from Dart, or run a node inside your own app."
+    },
+    {
+      "name": "zerotier_flutter",
+      "kind": "dart",
+      "url": "https://pub.dev/packages/zerotier_flutter",
+      "summary": "Use the zerotier package in a Flutter app, with the native node built for each platform."
+    },
+    {
+      "name": "manytier-service",
+      "kind": "crate",
+      "url": "https://github.com/ManyMath/ManyTier/tree/main/crates/zerotier-service",
+      "summary": "Embed the node service, its local API and a network controller in a Rust program."
+    },
+    {
+      "name": "manytier-node",
+      "kind": "crate",
+      "url": "https://github.com/ManyMath/ManyTier/tree/main/crates/zerotier-node",
+      "summary": "Run a ZeroTier node and controller in Rust or WebAssembly, with sockets, storage and timers left to your code."
+    },
+    {
+      "name": "manytier-protocol",
+      "kind": "crate",
+      "url": "https://github.com/ManyMath/ManyTier/tree/main/crates/zerotier-protocol",
+      "summary": "Read and write ZeroTier packets, worlds and network configs in Rust."
+    },
+    {
+      "name": "manytier-crypto",
+      "kind": "crate",
+      "url": "https://github.com/ManyMath/ManyTier/tree/main/crates/zerotier-crypto",
+      "summary": "Create ZeroTier identities, agree on keys and encrypt packets in Rust."
+    },
+    {
+      "name": "manytier-ffi",
+      "kind": "crate",
+      "url": "https://github.com/ManyMath/ManyTier/tree/main/crates/zerotier-ffi",
+      "summary": "Drive the node engine from any language through a small C interface."
+    },
+    {
+      "name": "manytier",
+      "kind": "repo",
+      "url": "https://github.com/ManyMath/ManyTier/tree/main/crates/zerotier-cli",
+      "summary": "Run the service, join and leave networks, orbit moons and make identities from a terminal."
+    }
+  ]
+}

@@ -3,21 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ManyTier | Self-hosted networking</title>
-  <meta name="description" content="Run ZeroTier-compatible private networks with ManyTier, using a node, controller, and browser console.">
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f6f4">
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101512">
+  <title>ManyTier | ZeroTier client and controller</title>
+  <meta name="description" content="ManyTier is a ZeroTier-compatible client and network controller, with one console for all your nodes.">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#090b0a">
   <link rel="canonical" href="https://manytier.com/">
   <meta property="og:title" content="ManyTier">
-  <meta property="og:description" content="Run ZeroTier-compatible private networks with ManyTier, using a node, controller, and browser console.">
+  <meta property="og:description" content="ManyTier is a ZeroTier-compatible client and network controller, with one console for all your nodes.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://manytier.com/">
   <meta property="og:image" content="https://manytier.com/assets/brand/og.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="/assets/brand/marks/manytier.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/brand/raster/favicon-32.png">
-  <link rel="preload" href="/assets/brand/fonts/latinmodern/lmroman10-regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/assets/brand/fonts/inter/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/brand/fonts/manrope/manrope-var.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/brand/tokens/manymath-brand.css">
   <link rel="stylesheet" href="/assets/brand/tokens/fonts.css">
   <link rel="stylesheet" href="/assets/brand/tokens/fallbacks.css">
@@ -28,9 +27,10 @@
   <header class="site-header">
     <a class="brand" href="/" aria-label="ManyTier home"><img src="/assets/brand/marks/manytier.svg" alt="" width="30" height="30"><span>ManyTier</span></a>
     <nav aria-label="Primary">
-      <a href="#capabilities">Capabilities</a>
-      <a href="#family">Products</a>
-      <a class="cta" href="https://manytier.manymath.com/">Go to the console</a>
+      <!-- github -->
+      <a class="github" href="https://github.com/ManyMath/ManyTier"><svg class="github-mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg><span>Star on GitHub</span></a>
+      <!-- /github -->
+      <a class="cta" href="https://manytier.manymath.com/">Open<span class="cta-more"> the console</span></a>
     </nav>
   </header>
 
@@ -38,85 +38,183 @@
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-grid">
         <div>
-          <p class="eyebrow">Self-hosted networking</p>
-          <h1 id="hero-title">Run your own private networks.</h1>
-          <p class="summary">A ZeroTier-compatible node and controller, with a browser console for the networks you operate.</p>
+          <h1 id="hero-title">A ZeroTier client and controller.</h1>
+          <p class="summary">Join ZeroTier networks, create your own, and manage every node from one console. ManyTier is a ZeroTier you can host yourself, compatible with ZeroTier 1.x but not yet 2.x. Not affiliated with ZeroTier.</p>
           <div class="hero-actions">
-            <a class="button button-primary" href="https://manytier.manymath.com/">Go to the console <span aria-hidden="true">→</span></a>
+            <a class="button button-primary" href="https://manytier.manymath.com/">Open the console</a>
             <a class="button button-quiet" href="#family">Explore our tools</a>
           </div>
         </div>
-        <figure class="app-frame" aria-label="ManyTier console preview">
-          <div class="titlebar" aria-hidden="true"><i></i><i></i><i></i><span>manytier - console</span></div>
-          <div class="mock" role="img" aria-label="ManyTier console: a list of private networks with member counts and peer status">
-            <div class="row"><span class="name"><span class="dot"></span>ops-backbone</span><span class="meta">24 members · 2 roots</span></div>
-            <div class="row"><span class="name"><span class="dot"></span>build-fleet</span><span class="meta">11 members · local controller</span></div>
-            <div class="row"><span class="name"><span class="dot dim"></span>lab-overlay</span><span class="meta">3 members · idle</span></div>
-            <div class="row"><span class="name"><span class="dot"></span>home</span><span class="meta">7 members · 38 ms latency</span></div>
-            <div class="row"><span class="name"><span class="dot dim"></span>archive-2024</span><span class="meta">1 member · offline</span></div>
-          </div>
+        <!-- showcase:hero -->
+        <figure class="showcase" aria-label="ManyTier on desktop and phone">
+          <a class="shot shot-desktop" href="/assets/shots/desktop-light.png" title="Enlarge">
+            <picture>
+              <source srcset="/assets/shots/desktop-dark.png" media="(prefers-color-scheme: dark)">
+              <img src="/assets/shots/desktop-light.png" alt="The ManyTier desktop app showing a node&#x27;s dashboard: three joined networks with their IDs and addresses, the node&#x27;s address and version, four peers with their role and latency, and the controller network home with its address pool and route" width="2304" height="1440" fetchpriority="high">
+            </picture>
+          </a>
+          <a class="shot shot-phone phone" href="/assets/shots/phone-light.png" title="Enlarge">
+            <picture>
+              <source srcset="/assets/shots/phone-dark.png" media="(prefers-color-scheme: dark)">
+              <img src="/assets/shots/phone-light.png" alt="The ManyTier console on a phone showing the controller network home: its address pool and route, members laptop, phone and desktop with their addresses, and an unnamed node waiting to be authorized" width="780" height="1688" loading="lazy">
+            </picture>
+          </a>
         </figure>
+        <script src="/assets/showcase.js" defer></script>
+        <!-- /showcase:hero -->
       </div>
     </section>
 
-    <section class="band" id="capabilities" aria-labelledby="cap-title">
+    <section class="band" id="platforms" aria-labelledby="platforms-title">
       <div class="wrap">
-        <p class="eyebrow">Capabilities</p>
-        <h2 id="cap-title">Set up and manage your network</h2>
+        <h2 id="platforms-title">On desktop, phone and web</h2>
+        <!-- showcase:platforms -->
+        <div class="platforms">
+          <figure class="platform platform-desktop">
+            <a class="shot frame" href="/assets/shots/desktop-2-light.png" title="Enlarge">
+              <picture>
+                <source srcset="/assets/shots/desktop-2-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="/assets/shots/desktop-2-light.png" alt="The ManyTier desktop app scrolled to the controller network home: its address pool and route, members desktop, laptop and phone with their fixed addresses, and an unnamed node waiting to be authorized, beside the form to join a network" width="2304" height="1440" loading="lazy">
+              </picture>
+            </a>
+            <figcaption><strong>Desktop app.</strong> Authorize members and give them fixed addresses.</figcaption>
+          </figure>
+          <figure class="platform platform-phone">
+            <a class="shot phone" href="/assets/shots/phone-2-light.png" title="Enlarge">
+              <picture>
+                <source srcset="/assets/shots/phone-2-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="/assets/shots/phone-2-light.png" alt="The ManyTier console on a phone listing the joined networks friends, backups and lab with their network IDs and addresses, above the form to join a network" width="780" height="1688" loading="lazy">
+              </picture>
+            </a>
+            <figcaption><strong>Phone.</strong> See the networks a node has joined.</figcaption>
+          </figure>
+          <figure class="platform platform-web">
+            <a class="shot browser" href="/assets/shots/web-light.png" title="Enlarge">
+              <span class="browser-bar"><span>manytier.manymath.com</span></span>
+              <picture>
+                <source srcset="/assets/shots/web-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="/assets/shots/web-light.png" alt="The ManyTier console in a browser with the Edit controller network dialog open for home: name, MTU, multicast limit, address pool, route, and switches for a private network and broadcast" width="2304" height="1440" loading="lazy">
+              </picture>
+            </a>
+            <figcaption><strong>In the browser.</strong> Set a network&#x27;s address pools and routes.</figcaption>
+          </figure>
+        </div>
+        <!-- /showcase:platforms -->
+      </div>
+    </section>
+
+    <section class="band" id="compat" aria-labelledby="compat-title">
+      <div class="wrap">
+        <h2 id="compat-title">Works with ZeroTier</h2>
         <div class="cols">
-          <div class="col"><h3>Interoperable</h3><p>ManyTier implements the ZeroTier V1 wire protocol, so it can share networks with official ZeroTier nodes.</p></div>
-          <div class="col"><h3>Self-hosted</h3><p>Host your own node, controller, and signed roots.</p></div>
-          <div class="col"><h3>Network status</h3><p>Check node identity, membership, peer paths, and latency in the browser console.</p></div>
+          <div class="col"><h3>Join ZeroTier networks</h3><p>A ManyTier node joins networks run by ZeroTier controllers.</p></div>
+          <div class="col"><h3>Host ZeroTier clients</h3><p>Official ZeroTier clients join networks run by a ManyTier controller.</p></div>
+          <div class="col"><h3>One network</h3><p>ManyTier and ZeroTier nodes on the same network talk to each other directly.</p></div>
         </div>
       </div>
     </section>
 
-    <section class="dark-band" aria-labelledby="principle-title">
+    <section class="band" id="self-host" aria-labelledby="self-host-title">
       <div class="wrap">
-        <p class="eyebrow">Self-hosting</p>
-        <h2 id="principle-title">Host the services your network depends on.</h2>
-        <p>Run your own controllers and roots, and inspect connections between peers. Console credentials are kept out of URLs and browser storage.</p>
+        <h2 id="self-host-title">Run it yourself</h2>
+        <p class="lede">Run everything on your own machines, or use the free public root and controller at manytier.manymath.com.</p>
+        <div class="cols">
+          <div class="col"><h3>Your own nodes</h3><p>Run a node on Linux or macOS, in Docker, or inside the app.</p></div>
+          <div class="col"><h3>Your own controller</h3><p>Create networks, set address pools and routes, and authorize members.</p></div>
+          <div class="col"><h3>Your own roots</h3><p>Generate a moon from any node, publish it, and point your nodes at it.</p></div>
+          <div class="col"><h3>Backups</h3><p>A node keeps everything in one folder. Copy it to back up or move the node.</p></div>
+        </div>
       </div>
     </section>
+
+    <!-- opensource -->
+    <section class="band band-stage" id="opensource" aria-labelledby="opensource-title">
+      <div class="wrap">
+        <h2 id="opensource-title">Open source</h2>
+        <p class="lede">ManyTier and every library it is built from are open source.</p>
+        <p class="oss-repo"><a href="https://github.com/ManyMath/ManyTier">github.com/ManyMath/ManyTier</a></p>
+        <ul class="oss-list">
+          <li>
+            <h3><a href="https://pub.dev/packages/zerotier">zerotier</a></h3>
+            <p class="oss-kind">Dart package</p>
+            <p class="oss-summary">Talk to a ZeroTier or ManyTier service from Dart, or run a node inside your own app.</p>
+            <code>dart pub add zerotier</code>
+          </li>
+          <li>
+            <h3><a href="https://pub.dev/packages/zerotier_flutter">zerotier_flutter</a></h3>
+            <p class="oss-kind">Dart package</p>
+            <p class="oss-summary">Use the zerotier package in a Flutter app, with the native node built for each platform.</p>
+            <code>dart pub add zerotier_flutter</code>
+          </li>
+          <li>
+            <h3><a href="https://github.com/ManyMath/ManyTier/tree/main/crates/zerotier-service">manytier-service</a></h3>
+            <p class="oss-kind">Rust crate</p>
+            <p class="oss-summary">Embed the node service, its local API and a network controller in a Rust program.</p>
+          </li>
+          <li>
+            <h3><a href="https://github.com/ManyMath/ManyTier/tree/main/crates/zerotier-node">manytier-node</a></h3>
+            <p class="oss-kind">Rust crate</p>
+            <p class="oss-summary">Run a ZeroTier node and controller in Rust or WebAssembly, with sockets, storage and timers left to your code.</p>
+          </li>
+          <li>
+            <h3><a href="https://github.com/ManyMath/ManyTier/tree/main/crates/zerotier-protocol">manytier-protocol</a></h3>
+            <p class="oss-kind">Rust crate</p>
+            <p class="oss-summary">Read and write ZeroTier packets, worlds and network configs in Rust.</p>
+          </li>
+          <li>
+            <h3><a href="https://github.com/ManyMath/ManyTier/tree/main/crates/zerotier-crypto">manytier-crypto</a></h3>
+            <p class="oss-kind">Rust crate</p>
+            <p class="oss-summary">Create ZeroTier identities, agree on keys and encrypt packets in Rust.</p>
+          </li>
+          <li>
+            <h3><a href="https://github.com/ManyMath/ManyTier/tree/main/crates/zerotier-ffi">manytier-ffi</a></h3>
+            <p class="oss-kind">Rust crate</p>
+            <p class="oss-summary">Drive the node engine from any language through a small C interface.</p>
+          </li>
+          <li>
+            <h3><a href="https://github.com/ManyMath/ManyTier/tree/main/crates/zerotier-cli">manytier</a></h3>
+            <p class="oss-kind">Repository</p>
+            <p class="oss-summary">Run the service, join and leave networks, orbit moons and make identities from a terminal.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+    <!-- /opensource -->
 
     <section class="band" id="family" aria-labelledby="family-title">
       <div class="wrap">
-        <p class="eyebrow">From ManyMath</p>
         <h2 id="family-title">Explore our tools</h2>
-        <div class="eco-grid">
-          <article class="eco-card featured">
-            <img src="/assets/brand/marks/manytier.svg" alt=""><p class="cat">Networking</p><h3>ManyTier</h3>
-            <p>Manage ZeroTier-compatible networks, peers, and controllers.</p>
-            <a href="https://manytier.manymath.com/">Go to the console <span aria-hidden="true">→</span></a>
-          </article>
-          <article class="eco-card">
-            <img src="/assets/brand/marks/manymath.svg" alt=""><p class="cat">Mathematics</p><h3>ManyMath</h3>
-            <p>Write LaTeX and preview the typeset document on your device.</p>
-            <a href="https://manymath.com/">Visit ManyMath <span aria-hidden="true">↗</span></a>
-          </article>
-          <article class="eco-card">
-            <img src="/assets/brand/marks/manymatrix.svg" alt=""><p class="cat">Communication</p><h3>ManyMatrix</h3>
-            <p>A Matrix client for rooms, direct messages, and threads.</p>
-            <a href="https://manymatrix.com/">Visit ManyMatrix <span aria-hidden="true">↗</span></a>
-          </article>
-          <article class="eco-card">
-            <img src="/assets/brand/marks/manykee.svg" alt=""><p class="cat">Credentials</p><h3>ManyKee</h3>
-            <p>Open and edit KeePass vaults in your browser.</p>
-            <a href="https://manykee.com/">Visit ManyKee <span aria-hidden="true">↗</span></a>
-          </article>
-          <article class="eco-card">
-            <img src="/assets/brand/marks/manytype.svg" alt=""><p class="cat">Knowledge</p><h3>ManyType</h3>
-            <p>Organize pages with types, properties, and links, stored on your device.</p>
-            <a href="https://manytype.com/">Visit ManyType <span aria-hidden="true">↗</span></a>
-          </article>
-        </div>
+        <!-- family -->
+        <ul class="eco-list">
+          <li>
+            <img src="/assets/brand/marks/manymath.svg" alt="" width="28" height="28">
+            <h3><a href="https://manymath.com/">ManyMath</a></h3>
+            <p>A LaTeX editor with a live preview.</p>
+          </li>
+          <li>
+            <img src="/assets/brand/marks/manymatrix.svg" alt="" width="28" height="28">
+            <h3><a href="https://manymatrix.com/">ManyMatrix</a></h3>
+            <p>A multi-account Matrix client.</p>
+          </li>
+          <li>
+            <img src="/assets/brand/marks/manykee.svg" alt="" width="28" height="28">
+            <h3><a href="https://manykee.com/">ManyKee</a></h3>
+            <p>A KeePass client for shared vaults.</p>
+          </li>
+          <li>
+            <img src="/assets/brand/marks/manytype.svg" alt="" width="28" height="28">
+            <h3><a href="https://manytype.com/">ManyType</a></h3>
+            <p>An Anytype-compatible server and multi-account client.</p>
+          </li>
+        </ul>
+        <!-- /family -->
       </div>
     </section>
   </main>
 
   <footer>
     <div class="wrap foot">
-      <span>ManyTier by ManyMath LLC</span>
+      <span>ManyTier by <a href="https://manymath.com/about/">ManyMath LLC</a></span>
       <img src="/assets/brand/marks/family-lockup.svg" alt="ManyMath product family">
     </div>
   </footer>

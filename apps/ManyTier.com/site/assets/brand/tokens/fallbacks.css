@@ -5,19 +5,19 @@
    Re-run after any brand font update. */
 
 @font-face {
-  font-family: "Inter Fallback";
+  font-family: "Manrope Fallback";
   src: local("Arial"), local("Helvetica Neue"), local("Helvetica");
-  size-adjust: 105.27%;
-  ascent-override: 101.65%;
-  descent-override: 108.12%;
-  line-gap-override: normal;
+  size-adjust: 104.14%;
+  ascent-override: 102.37%;
+  descent-override: 28.81%;
+  line-gap-override: 0.00%;
 }
 
 @font-face {
   font-family: "LM Fallback";
   src: local("Georgia"), local("Times New Roman");
   size-adjust: 89.52%;
-  ascent-override: 137.29%;
-  descent-override: 147.76%;
-  line-gap-override: normal;
+  ascent-override: 125.89%;
+  descent-override: 32.39%;
+  line-gap-override: 0.00%;
 }
